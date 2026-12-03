@@ -10,6 +10,7 @@ from app.modules.auth.services.auth_service import auth_service
 from app.modules.buses.dtos import BusCreateDTO, BusDarDeBajaDTO, BusResponseDTO
 from app.modules.buses.services import bus_fleet_service
 from app.modules.taller.dtos import (
+    ActualizarMecanicosFallaDTO,
     AsignarFallasSupervisoraDTO,
     CambiarEstadoSolicitudDTO,
     SolicitudDTO,
@@ -220,6 +221,35 @@ async def asignar_fallas_supervisora(
     )
     return await supervision_service.asignar_fallas_supervisora(
         db, solicitud_id=id, dto=dto, supervisor_id=current_user.id
+    )
+
+
+@router.put(
+    "/solicitudes/{id}/detalles/{detalle_id}/mecanicos",
+    response_model=SolicitudDTO,
+    summary="Sincronizar mecánicos asignados a una avería",
+)
+async def actualizar_mecanicos_falla(
+    id: int = Path(..., ge=1),
+    detalle_id: int = Path(..., ge=1),
+    dto: ActualizarMecanicosFallaDTO = Body(...),
+    current_user: UsuarioResponseDTO = Depends(require_supervisor_or_admin),
+    db: AsyncSession = SessionDep,
+) -> SolicitudDTO:
+    """Reemplaza la lista activa de mecánicos asignados a una falla (permite desasignar todos)."""
+    logger.info(
+        "[SUPERVISION] Supervisora %s sincronizando mecánicos de detalle_id=%s en solicitud_id=%s | mecanicos_ids=%s",
+        current_user.id,
+        detalle_id,
+        id,
+        dto.effective_mecanicos_ids,
+    )
+    return await supervision_service.actualizar_mecanicos_falla(
+        db,
+        solicitud_id=id,
+        detalle_id=detalle_id,
+        dto=dto,
+        supervisor_id=current_user.id,
     )
 
 

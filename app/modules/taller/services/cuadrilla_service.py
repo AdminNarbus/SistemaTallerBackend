@@ -9,6 +9,7 @@ from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFa
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
 from app.modules.taller.dtos import (
+    ActualizarMecanicosFallaDTO,
     AgregarColaboradorDTO,
     AsignarFallasSupervisoraDTO,
     AutoasignarFallasDTO,
@@ -917,6 +918,230 @@ class CuadrillaService:
                 motivo=comentario_entry.comentario,
             ),
         )
+        await db.commit()
+        return orm_to_solicitud_dto(solicitud)
+
+    async def actualizar_mecanicos_falla(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        dto: ActualizarMecanicosFallaDTO,
+        supervisor_id: int,
+    ) -> SolicitudDTO:
+        """Sincroniza la lista exacta de mecánicos activos asignados a una falla."""
+        target_ids = dto.effective_mecanicos_ids
+        if any(m_id <= 0 for m_id in target_ids):
+            raise BusinessRuleException("Todos los IDs de mecánicos deben ser válidos")
+
+        await self.repo.lock_solicitud_estado(db, solicitud_id)
+        solicitud = await self.repo.get_solicitud_operacional(db, solicitud_id)
+        if not solicitud:
+            raise NotFoundException("Solicitud de taller no encontrada")
+        if solicitud.estado == EstadoSolicitud.FINALIZADO.value:
+            raise BusinessRuleException(
+                "No se pueden modificar mecánicos de una orden finalizada"
+            )
+
+        detalle = next(
+            (d for d in (solicitud.detalles or []) if d.id == detalle_id), None
+        )
+        if not detalle:
+            raise NotFoundException("Detalle de falla no encontrado en esta solicitud")
+
+        from app.modules.auth.repository.user_repository import user_repository
+
+        users_map = await user_repository.get_by_ids_map(
+            db, list(dict.fromkeys([supervisor_id, *target_ids]))
+        )
+        for m_id in target_ids:
+            mecanico = users_map.get(m_id)
+            if not mecanico or not mecanico.is_active:
+                raise BusinessRuleException(
+                    "El mecánico indicado no existe o se encuentra inactivo"
+                )
+
+        now = datetime.now(timezone.utc)
+        estado_ot_anterior = solicitud.estado
+        asigs_detalle = await self.repo.get_asignaciones_activas(
+            db, solicitud_id=solicitud_id, detalles_ids=[detalle_id]
+        )
+        target_set = set(target_ids)
+        removed_ids: list[int] = []
+        activos_actuales: set[int] = set()
+
+        for asig in asigs_detalle:
+            if asig.mecanico_id not in target_set:
+                asig.is_activo = False
+                asig.fecha_desasignacion = now
+                if getattr(asig, "fecha_asignacion", None):
+                    asig.duracion_minutos = calcular_duracion_minutos(
+                        asig.fecha_asignacion, now
+                    )
+                removed_ids.append(asig.mecanico_id)
+            else:
+                activos_actuales.add(asig.mecanico_id)
+
+        if removed_ids:
+            removed_set = set(removed_ids)
+            for col in (
+                getattr(detalle, "asignaciones", None) or [],
+                getattr(solicitud, "asignaciones_fallas", None) or [],
+            ):
+                for item in col:
+                    if (
+                        getattr(item, "detalle_id", detalle_id) == detalle_id
+                        and item.mecanico_id in removed_set
+                        and getattr(item, "is_activo", False)
+                    ):
+                        item.is_activo = False
+                        item.fecha_desasignacion = now
+                        if getattr(item, "fecha_asignacion", None):
+                            item.duracion_minutos = calcular_duracion_minutos(
+                                item.fecha_asignacion, now
+                            )
+
+        u_sup = users_map.get(supervisor_id)
+        sup_nom = u_sup.nombre_completo if u_sup else "Supervisión"
+
+        nuevos_ids = [m_id for m_id in target_ids if m_id not in activos_actuales]
+        presencias_existentes = (
+            await self.repo.get_presencias_activas_mecanicos(
+                db, solicitud_id=solicitud_id, mecanicos_ids=nuevos_ids
+            )
+            if nuevos_ids
+            else set()
+        )
+
+        for m_id in nuevos_ids:
+            u_mec = users_map[m_id]
+            nueva_asig = TallerAsignacionFalla(
+                solicitud_id=solicitud_id,
+                detalle_id=detalle_id,
+                mecanico_id=m_id,
+                asignado_por_id=supervisor_id,
+                origen="SUPERVISOR",
+                is_activo=True,
+                fecha_asignacion=now,
+                resuelto_en_esta_asignacion=False,
+            )
+            nueva_asig.mecanico = u_mec
+            if u_sup:
+                nueva_asig.asignado_por = u_sup
+            self.repo.add_asignacion_falla(db, nueva_asig)
+            if not getattr(detalle, "asignaciones", None):
+                detalle.asignaciones = []
+            detalle.asignaciones.append(nueva_asig)
+            if not getattr(solicitud, "asignaciones_fallas", None):
+                solicitud.asignaciones_fallas = []
+            solicitud.asignaciones_fallas.append(nueva_asig)
+
+            if m_id not in presencias_existentes:
+                nueva_presencia = TallerSolicitudMecanico(
+                    solicitud_id=solicitud_id,
+                    mecanico_id=m_id,
+                    asignado_por_id=supervisor_id,
+                    es_lider_responsable=False,
+                    is_activo=True,
+                    fecha_asignacion=now,
+                )
+                nueva_presencia.mecanico = u_mec
+                self.repo.add_mecanico(db, nueva_presencia)
+                attach_mecanico_safe(solicitud, nueva_presencia)
+                presencias_existentes.add(m_id)
+
+        if target_ids:
+            aprobar_detalle(
+                detalle,
+                AprobacionOT(supervisor_id, sup_nom, "Asignación por supervisión", now),
+            )
+            await aprobar_como_ot(
+                db,
+                solicitud,
+                AprobacionOT(
+                    supervisor_id,
+                    sup_nom,
+                    "Asignación por supervisión",
+                    fecha_evento=now,
+                    detalles_ids=(detalle_id,),
+                ),
+            )
+            if solicitud.estado in [
+                EstadoSolicitud.PENDIENTE.value,
+                EstadoSolicitud.LIBERADO.value,
+            ]:
+                solicitud.estado = EstadoSolicitud.EN_REPARACION.value
+                await asegurar_ingreso_taller_y_estadia(self.repo, db, solicitud, now)
+
+        await db.flush()
+
+        if removed_ids:
+            removed_unicos = list(dict.fromkeys(removed_ids))
+            asigs_restantes = await self.repo.get_asignaciones_activas(
+                db, solicitud_id=solicitud_id, mecanicos_ids=removed_unicos
+            )
+            con_otras_activas = {
+                a.mecanico_id
+                for a in asigs_restantes
+                if getattr(a, "detalle_id", None) != detalle_id
+                and getattr(a, "is_activo", True)
+            }
+            sin_otras_activas = {
+                m_id for m_id in removed_unicos if m_id not in con_otras_activas
+            }
+            if sin_otras_activas:
+                for m in getattr(solicitud, "mecanicos", None) or []:
+                    if m.mecanico_id in sin_otras_activas and getattr(m, "is_activo", False):
+                        m.is_activo = False
+                        m.fecha_desasignacion = now
+                        if getattr(m, "fecha_asignacion", None):
+                            m.duracion_minutos = calcular_duracion_minutos(
+                                m.fecha_asignacion, now
+                            )
+                await self.repo.desactivar_mecanicos_por_ids(
+                    db,
+                    solicitud_id=solicitud_id,
+                    mecanicos_ids=sin_otras_activas,
+                    fecha_desasignacion=now,
+                )
+
+        falla_nom = describir_detalle_averia(detalle)
+        if target_ids:
+            nombres = unir_nombres(
+                users_map[m_id].nombre_completo for m_id in target_ids
+            )
+            base_texto = f"Asignación: {nombres} — {falla_nom}"
+        else:
+            base_texto = f"Desasignación de mecánicos — {falla_nom}"
+        texto_bitacora = agregar_texto(base_texto, dto.comentario)
+
+        comentario_entry = TallerSolicitudComentario(
+            solicitud_id=solicitud.id,
+            usuario_id=supervisor_id,
+            tipo="ASIGNACION",
+            comentario=texto_bitacora,
+            fecha_registro=now,
+        )
+        if u_sup:
+            comentario_entry.usuario = u_sup
+        self.repo.add_comentario(db, comentario_entry)
+        attach_comentario_safe(solicitud, comentario_entry, sup_nom)
+        solicitud.fecha_actualizacion = now
+
+        if estado_ot_anterior != solicitud.estado:
+            await registrar_evento_estado(
+                db,
+                RegistroEstadoOT(
+                    solicitud_id=solicitud.id,
+                    estado_anterior=estado_ot_anterior,
+                    estado_nuevo=solicitud.estado,
+                    actor_id=supervisor_id,
+                    actor_nombre=sup_nom,
+                    fecha_evento=now,
+                    comentario=comentario_entry,
+                    motivo=comentario_entry.comentario,
+                ),
+            )
         await db.commit()
         return orm_to_solicitud_dto(solicitud)
 

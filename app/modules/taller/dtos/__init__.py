@@ -24,6 +24,7 @@ from app.modules.taller.dtos.averias_dto import (
     SolicitudDetalleDTO,
 )
 from app.modules.taller.dtos.cuadrilla_dto import (
+    ActualizarMecanicosFallaDTO,
     AgregarColaboradorDTO,
     AsignarFallasSupervisoraDTO,
     AutoasignarFallasDTO,
@@ -73,6 +74,7 @@ __all__ = [
     "SolicitudDetalleCreateDTO",
     "SolicitudDetalleDTO",
     # Cuadrilla
+    "ActualizarMecanicosFallaDTO",
     "AgregarColaboradorDTO",
     "AsignarFallasSupervisoraDTO",
     "AutoasignarFallasDTO",

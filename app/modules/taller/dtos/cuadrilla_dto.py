@@ -51,6 +51,19 @@ class AsignarFallasSupervisoraDTO(BaseModel):
         return list(dict.fromkeys(ids))
 
 
+class ActualizarMecanicosFallaDTO(BaseModel):
+    """Sincroniza la lista exacta de mecánicos activos asignados a una falla."""
+    mecanicos_ids: List[int] = Field(
+        default_factory=list,
+        description="Lista final de IDs de mecánicos activos en la falla; lista vacía desasigna a todos.",
+    )
+    comentario: Optional[str] = Field(None, max_length=1000)
+
+    @property
+    def effective_mecanicos_ids(self) -> List[int]:
+        return list(dict.fromkeys(self.mecanicos_ids))
+
+
 class TerminarAvanceDTO(BaseModel):
     """Payload para registrar fin de turno o avance en averías asignadas."""
     detalles_ids: Optional[List[int]] = Field(

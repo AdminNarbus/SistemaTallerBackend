@@ -9,6 +9,7 @@ from app.modules.taller.constants import (
     DEFAULT_PAGE_SKIP,
 )
 from app.modules.taller.dtos import (
+    ActualizarMecanicosFallaDTO,
     AgregarColaboradorDTO,
     AgregarFallaDTO,
     AsignarFallasSupervisoraDTO,
@@ -358,6 +359,22 @@ class TallerService:
             supervisor_id=supervisor_id,
         )
         return result
+
+    async def actualizar_mecanicos_falla(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        dto: ActualizarMecanicosFallaDTO,
+        supervisor_id: int,
+    ) -> SolicitudDTO:
+        return await self.cuadrilla_srv.actualizar_mecanicos_falla(
+            db,
+            solicitud_id=solicitud_id,
+            detalle_id=detalle_id,
+            dto=dto,
+            supervisor_id=supervisor_id,
+        )
 
     async def terminar_avance(
         self,

@@ -30,6 +30,7 @@ def _work_order_event(path: str, method: str) -> Optional[Tuple[int, str, Option
     patterns = (
         (r"/(?:taller|supervision/solicitudes)/(\d+)/autoasignar$", "assignment.changed"),
         (r"/(?:taller|supervision/solicitudes)/(\d+)/asignar$", "assignment.changed"),
+        (r"/(?:taller|supervision/solicitudes)/(\d+)/detalles/(\d+)/mecanicos$", "assignment.changed"),
         (r"/(?:taller|supervision/solicitudes)/(\d+)/agregar-colaborador$", "team.changed"),
         (r"/(?:taller|supervision/solicitudes)/(\d+)/desasignarme$", "team.changed"),
         (r"/(?:taller|supervision/solicitudes)/(\d+)/liberar-turno$", "shift.released"),

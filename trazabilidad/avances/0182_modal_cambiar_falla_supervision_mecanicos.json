@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "1.0",
+  "sequence": 182,
+  "id": "AV-0182",
+  "timestamp": "2026-12-02T16:22:00Z",
+  "phase": "supervision_fallas",
+  "milestone": {
+    "id": "BACK-SUP-MECANICOS-FALLA",
+    "name": "Sincronización exacta de mecánicos asignados por falla",
+    "statusBefore": "in_progress",
+    "statusAfter": "completed"
+  },
+  "type": "completed",
+  "summary": "Se agregó el endpoint PUT /api/v1/supervision/solicitudes/{id}/detalles/{detalle_id}/mecanicos para sincronizar (agregar, reemplazar o desasignar completamente) los mecánicos activos de una falla sin obligar a cambiar su estado.",
+  "scope": {
+    "planned": [
+      "DTO ActualizarMecanicosFallaDTO",
+      "Método actualizar_mecanicos_falla en CuadrillaService, TallerService y SupervisionService",
+      "Endpoint PUT en router de supervisión con guard require_supervisor_or_admin",
+      "Evento realtime assignment.changed en http_events.py",
+      "Pruebas unitarias y verificación con pytest y compileall"
+    ],
+    "completed": [
+      "DTO ActualizarMecanicosFallaDTO en app/modules/taller/dtos/cuadrilla_dto.py y export en dtos/__init__.py",
+      "Implementación en cuadrilla_service.py, taller_service.py y supervision_service.py",
+      "Endpoint PUT /api/v1/supervision/solicitudes/{id}/detalles/{detalle_id}/mecanicos en router de supervisión",
+      "Patrón assignment.changed en http_events.py",
+      "Suite tests/unit/test_actualizar_mecanicos_falla.py (4 pruebas)"
+    ],
+    "pending": [],
+    "outOfScope": [
+      "Cambios en flujos de autoasignación de mecánicos"
+    ]
+  },
+  "changes": [
+    {
+      "path": "app/modules/taller/dtos/cuadrilla_dto.py",
+      "action": "modified",
+      "summary": "Agregado ActualizarMecanicosFallaDTO con mecanicos_ids y comentario opcional."
+    },
+    {
+      "path": "app/modules/taller/dtos/__init__.py",
+      "action": "modified",
+      "summary": "Exportado ActualizarMecanicosFallaDTO."
+    },
+    {
+      "path": "app/modules/taller/services/cuadrilla_service.py",
+      "action": "modified",
+      "summary": "Implementado actualizar_mecanicos_falla sincronizando asignaciones, presencias de OT, aprobación automática y bitácora."
+    },
+    {
+      "path": "app/modules/taller/services/taller_service.py",
+      "action": "modified",
+      "summary": "Expuesto actualizar_mecanicos_falla en TallerService."
+    },
+    {
+      "path": "app/modules/supervision/services/supervision_service.py",
+      "action": "modified",
+      "summary": "Expuesto actualizar_mecanicos_falla en SupervisionService."
+    },
+    {
+      "path": "app/modules/supervision/api/router.py",
+      "action": "modified",
+      "summary": "Agregado endpoint PUT /solicitudes/{id}/detalles/{detalle_id}/mecanicos protegido con require_supervisor_or_admin."
+    },
+    {
+      "path": "app/core/realtime/http_events.py",
+      "action": "modified",
+      "summary": "Registrado patrón /detalles/{detalle_id}/mecanicos como evento assignment.changed."
+    },
+    {
+      "path": "tests/unit/test_actualizar_mecanicos_falla.py",
+      "action": "created",
+      "summary": "Pruebas para reemplazo de mecánicos, desasignación total, bloqueo en OT finalizada y rechazo 403 a rol VISUAL."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "DEC-001",
+      "title": "Endpoint PUT idempotente para sincronización completa de mecánicos de una falla",
+      "rationale": "POST /asignar solo agrega asignaciones y no permite quitar o desasignar mecánicos cuando la falla permanece en estado PENDIENTE.",
+      "consequences": "Permite reemplazar o vaciar mecánicos asignados en una sola llamada atómica cerrando presencias huérfanas en TallerSolicitudMecanico cuando el técnico no conserva otras fallas activas en la OT."
+    }
+  ],
+  "verification": [
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m compileall app tests -q",
+      "result": "passed",
+      "evidence": "Exit code 0"
+    },
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m pytest tests/unit/test_actualizar_mecanicos_falla.py tests/unit/test_supervision_service.py -q",
+      "result": "passed",
+      "evidence": "25 passed in 5.81s"
+    }
+  ],
+  "blockers": [],
+  "nextStep": "Integración en rama develop bajo GitFlow.",
+  "git": {
+    "repository": "BackendTallerNarbus",
+    "branch": "feature/modal-cambiar-falla-supervision",
+    "commit": "uncommitted",
+    "dirty": true
+  },
+  "notes": [
+    "tests/unit/test_asignacion_grupal_bitacora.py presentó 2 fallos preexistentes en develop por SimpleNamespace sin estado_revision en revision_falla_service.aprobar_detalle."
+  ]
+}

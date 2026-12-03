@@ -12,6 +12,7 @@ from app.modules.taller.services.taller_service import (
     taller_service,
 )
 from app.modules.taller.dtos import (
+    ActualizarMecanicosFallaDTO,
     AsignarFallasSupervisoraDTO,
     CambiarEstadoSolicitudDTO,
     SolicitudDTO,
@@ -365,6 +366,30 @@ class SupervisionService:
         )
         return await self.mantencion.asignar_fallas_supervisora(
             db, solicitud_id=solicitud_id, dto=dto, supervisor_id=supervisor_id
+        )
+
+    async def actualizar_mecanicos_falla(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        dto: ActualizarMecanicosFallaDTO,
+        supervisor_id: int,
+    ) -> SolicitudDTO:
+        """Sincroniza la lista exacta de mecánicos activos asignados a una falla."""
+        logger.info(
+            "[SUPERVISION_SERVICE] Sincronizando mecánicos | supervisor_id=%s | solicitud_id=%s | detalle_id=%s | mecanicos_ids=%s",
+            supervisor_id,
+            solicitud_id,
+            detalle_id,
+            dto.effective_mecanicos_ids,
+        )
+        return await self.mantencion.actualizar_mecanicos_falla(
+            db,
+            solicitud_id=solicitud_id,
+            detalle_id=detalle_id,
+            dto=dto,
+            supervisor_id=supervisor_id,
         )
 
     async def cambiar_estado_solicitud(

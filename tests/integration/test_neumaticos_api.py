@@ -99,3 +99,52 @@ async def test_get_reportes_paginados_api(client, seed_test_data, auth_headers_c
     assert all(r["n_bus"] == "BUS-LIST-API" for r in data_filtrada["items"])
 
 
+@pytest.mark.asyncio
+async def test_comentarios_y_rbac_cambio_estado_neumatico(
+    client, seed_test_data, auth_headers_conductor, auth_headers_mecanico1, auth_headers_supervisor
+):
+    """Verifica comentarios en reporte y RBAC exclusivo SUPERVISOR/ADMIN para cambio de estado (AAA)."""
+    # Arrange: crear reporte
+    res_post = await client.post(
+        "/api/v1/formularios/neumaticos",
+        data={"maquina": "BUS-RBAC-1", "ruedas": "[2]", "motivo": "Revisión RBAC"},
+        headers=auth_headers_conductor,
+    )
+    assert res_post.status_code == 200
+    reporte_id = res_post.json()["reporte_id"]
+
+    # Act & Assert: agregar comentario y verificar en detalle
+    res_com = await client.post(
+        f"/api/v1/formularios/neumaticos/reportes/{reporte_id}/comentarios",
+        json={"comentario": "Desgaste irregular en borde externo"},
+        headers=auth_headers_mecanico1,
+    )
+    assert res_com.status_code == 201
+    assert res_com.json()["comentario"] == "Desgaste irregular en borde externo"
+
+    res_det = await client.get(
+        f"/api/v1/formularios/neumaticos/reportes/{reporte_id}",
+        headers=auth_headers_conductor,
+    )
+    assert res_det.status_code == 200
+    assert len(res_det.json()["comentarios"]) == 1
+
+    # Act & Assert: CONDUCTOR y MECANICO rechazados con 403 en PATCH estado
+    for headers in (auth_headers_conductor, auth_headers_mecanico1):
+        res_403 = await client.patch(
+            f"/api/v1/formularios/neumaticos/reportes/{reporte_id}/estado",
+            json={"estado": "INFORMADO"},
+            headers=headers,
+        )
+        assert res_403.status_code == 403
+
+    # Act & Assert: SUPERVISOR permitido
+    res_ok = await client.patch(
+        f"/api/v1/formularios/neumaticos/reportes/{reporte_id}/estado",
+        json={"estado": "INFORMADO"},
+        headers=auth_headers_supervisor,
+    )
+    assert res_ok.status_code == 200
+    assert res_ok.json()["estado"] == "INFORMADO"
+
+

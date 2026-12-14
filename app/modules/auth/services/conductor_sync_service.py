@@ -130,6 +130,7 @@ class ConductorSyncService:
             conductores = await obtener_conductores()
             resultado, modificados = await self._aplicar(db, conductores, periodo)
             await repository.guardar(db, ConductorSync(periodo=periodo, resultado=resultado.model_dump()))
+            await db.commit()
         except Exception:
             await db.rollback()
             logger.exception("[CONDUCTOR-SYNC] Sincronización cancelada | periodo=%s", periodo)

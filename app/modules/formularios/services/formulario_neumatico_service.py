@@ -8,12 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BusinessRuleException, NotFoundException
 from app.core.storage.storage_service import storage_service
 from app.modules.formularios.dtos.neumaticos_dto import (
+    ComentarioNeumaticoCreateDTO,
+    ComentarioNeumaticoDTO,
+    EstadoNeumaticoUpdateDTO,
     FormularioNeumaticoResponseDTO,
     FormularioNeumaticoStatusDTO,
     ReporteNeumaticoCreateDTO,
+    ReporteNeumaticoDetalleDTO,
     ReporteNeumaticoPaginadoDTO,
     ReporteNeumaticoResponseDTO,
 )
+from app.modules.formularios.models.comentario_neumatico import ComentarioNeumatico
 from app.modules.formularios.repository.neumatico_repository import (
     NeumaticoRepository,
     neumatico_repository,
@@ -198,6 +203,50 @@ class FormularioNeumaticoService:
         if dto.evidencia_url:
             dto.evidencia_url = self.storage_service.get_url(dto.evidencia_url) or dto.evidencia_url
         return dto
+
+    async def get_reporte_detalle_by_id(
+        self, db: AsyncSession, reporte_id: int
+    ) -> ReporteNeumaticoDetalleDTO:
+        """Obtiene el detalle de un reporte de neumático junto con sus comentarios."""
+        reporte = await self.get_reporte_by_id(db=db, reporte_id=reporte_id)
+        comentarios = await self.repository.list_comentarios(db=db, reporte_id=reporte_id)
+        return ReporteNeumaticoDetalleDTO(
+            **reporte.model_dump(),
+            comentarios=[ComentarioNeumaticoDTO.model_validate(c) for c in comentarios],
+        )
+
+    async def agregar_comentario(
+        self,
+        db: AsyncSession,
+        reporte_id: int,
+        usuario_id: int,
+        dto: ComentarioNeumaticoCreateDTO,
+    ) -> ComentarioNeumaticoDTO:
+        """Registra un comentario en un reporte de neumático y confirma la transacción."""
+        await self.get_reporte_by_id(db=db, reporte_id=reporte_id)
+        comentario = ComentarioNeumatico(
+            reporte_id=reporte_id,
+            usuario_id=usuario_id,
+            comentario=dto.comentario,
+        )
+        await self.repository.add_comentario(db=db, comentario=comentario)
+        await db.commit()
+        return ComentarioNeumaticoDTO.model_validate(comentario)
+
+    async def cambiar_estado_reporte(
+        self,
+        db: AsyncSession,
+        reporte_id: int,
+        dto: EstadoNeumaticoUpdateDTO,
+    ) -> ReporteNeumaticoResponseDTO:
+        """Actualiza el estado de un reporte de neumático y retorna el DTO actualizado."""
+        updated_id = await self.repository.update_estado(
+            db=db, reporte_id=reporte_id, estado=dto.estado
+        )
+        if updated_id is None:
+            raise NotFoundException(f"Reporte de neumático {reporte_id} no encontrado")
+        await db.commit()
+        return await self.get_reporte_by_id(db=db, reporte_id=reporte_id)
 
     async def listar_reportes(
         self,

@@ -19,6 +19,12 @@ _DURATION_TOLERANCE_SECONDS: Final[float] = 1.0
 _FPS_TOLERANCE: Final[float] = 0.5
 
 
+def _read_file_bytes(path: str) -> bytes:
+    """Lectura síncrona de archivo binario ejecutada en worker thread."""
+    with open(path, "rb") as out_file:
+        return out_file.read()
+
+
 @dataclass(frozen=True)
 class VideoMetadata:
     width: int
@@ -269,8 +275,7 @@ async def normalize_video_if_needed(
             duration=meta.duration,
         )
 
-        with open(output_path, "rb") as out_file:
-            normalized = out_file.read()
+        normalized = await asyncio.to_thread(_read_file_bytes, output_path)
 
         if not normalized:
             raise BusinessRuleException("No se pudo generar el video optimizado.")

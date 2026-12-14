@@ -1,10 +1,11 @@
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.buses.models.bus import Bus
+from app.modules.formularios.models.comentario_neumatico import ComentarioNeumatico
 from app.modules.formularios.models.reporte_neumatico import ReporteNeumatico
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,40 @@ class NeumaticoRepository:
             fecha_subida=ahora,
         )
         return await self.add(db, reporte)
+
+    async def list_comentarios(
+        self, db: AsyncSession, reporte_id: int
+    ) -> Sequence[ComentarioNeumatico]:
+        """Lista los comentarios asociados a un reporte de neumático ordenados cronológicamente."""
+        stmt = (
+            select(ComentarioNeumatico)
+            .where(ComentarioNeumatico.reporte_id == reporte_id)
+            .order_by(ComentarioNeumatico.fecha_registro, ComentarioNeumatico.id)
+        )
+        result = await db.execute(stmt)
+        return result.scalars().all()
+
+    async def add_comentario(
+        self, db: AsyncSession, comentario: ComentarioNeumatico
+    ) -> ComentarioNeumatico:
+        """Agrega un comentario de neumático a la sesión y hace flush."""
+        db.add(comentario)
+        await db.flush()
+        await db.refresh(comentario)
+        return comentario
+
+    async def update_estado(
+        self, db: AsyncSession, reporte_id: int, estado: str
+    ) -> Optional[int]:
+        """Actualiza el estado de un reporte de neumático y retorna su ID si existe."""
+        stmt = (
+            update(ReporteNeumatico)
+            .where(ReporteNeumatico.id == reporte_id)
+            .values(estado=estado)
+            .returning(ReporteNeumatico.id)
+        )
+        result = await db.execute(stmt)
+        return result.scalar_one_or_none()
 
 
 neumatico_repository = NeumaticoRepository()

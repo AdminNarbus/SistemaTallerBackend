@@ -49,7 +49,7 @@ class ConductorSyncRepository:
 
     async def guardar(self, db: AsyncSession, registro: ConductorSync) -> None:
         db.add(registro)
-        await db.commit()
+        await db.flush()
 
 
 conductor_sync_repository = ConductorSyncRepository()

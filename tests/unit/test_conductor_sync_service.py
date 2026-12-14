@@ -79,13 +79,14 @@ def dependencias(monkeypatch):
 
 async def test_crea_conductor_y_registra_mes_en_misma_transaccion(dependencias):
     repo, fuente = dependencias
-    db = SimpleNamespace(add=lambda usuario: None, rollback=AsyncMock())
+    db = SimpleNamespace(add=lambda usuario: None, commit=AsyncMock(), rollback=AsyncMock())
 
     resultado = await module.conductor_sync_service.sincronizar(db)
 
     assert resultado.creados == 1
     registro = repo.guardar.call_args.args[1]
     assert registro.resultado == resultado.model_dump()
+    db.commit.assert_awaited_once()
     db.rollback.assert_not_awaited()
 
 
@@ -119,13 +120,14 @@ async def test_protege_cuenta_de_otro_rol(dependencias):
     usuario = Usuario(username="12345678-K", password_hash="admin", rol_id=4, is_active=True)
     repo.obtener_usuarios.return_value = {usuario.username: usuario}
     fuente.return_value = validar_conductores([conductor(activo=False)])
-    db = SimpleNamespace(rollback=AsyncMock())
+    db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
 
     resultado = await module.conductor_sync_service.sincronizar(db)
 
     assert resultado.omitidos_otro_rol == 1
     assert usuario.password_hash == "admin"
     assert usuario.is_active
+    db.commit.assert_awaited_once()
 
 
 async def test_fallo_commit_no_notifica_y_hace_rollback(dependencias):

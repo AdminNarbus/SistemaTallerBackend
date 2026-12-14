@@ -1,0 +1,569 @@
+from datetime import datetime
+import json
+import logging
+from typing import Dict, List, Optional, Tuple
+from sqlalchemy import select, or_, and_, not_, func, text, union_all, case, literal, cast, Integer, String, Numeric
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload, joinedload, aliased
+
+from app.core.config import settings
+from app.modules.taller.models.taller_solicitud import TallerSolicitud
+from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
+from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
+from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
+from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
+from app.modules.taller.models.taller_falla_evento import TallerFallaEvento
+from app.modules.taller.models.taller_ubicacion import TallerResultadoUbicacion, TallerResultadoColaborador
+from app.modules.taller.models.pauta_taller import PautaTallerItem, TallerSolicitudPauta
+from app.modules.taller.models.falla_taller import FallaTaller
+from app.modules.taller.models.categoria_falla import CategoriaFalla
+from app.modules.buses.models.bus import Bus
+from app.modules.auth.models.usuario import Usuario
+from app.modules.auth.models.rol import Rol
+from app.modules.supervision.dtos.supervision_dto import (
+    AlertaSupervisionDTO,
+    ResumenTallerDTO,
+    MetricasEstadoDTO,
+    CategoriaFrecuenciaDTO,
+    MecanicoCargaDTO,
+)
+from app.modules.supervision.constants import (
+    TipoAlertaSupervision,
+    SeveridadAlerta,
+    DEFAULT_PAGE_SKIP,
+    DEFAULT_PAGE_LIMIT,
+    BUS_SIN_NUMERO,
+    CATEGORIA_SIN_ASIGNAR_NOMBRE,
+)
+from app.modules.supervision.utils import (
+    calcular_porcentaje_resolucion,
+    formatear_mensaje_ot_sin_ingreso_taller,
+    formatear_mensaje_liberado_tiempo_excedido,
+    construir_alerta_supervision,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _filtro_ubicacion_auditoria(ciudad_id=None, taller_id=None, colaborador_id=None, ambito=None):
+    if not any((ciudad_id, taller_id, colaborador_id, ambito)):
+        return None
+    ubicacion = aliased(TallerResultadoUbicacion)
+    evento = aliased(TallerFallaEvento)
+    detalle = aliased(TallerSolicitudDetalle)
+    ubicacion_actual = aliased(TallerResultadoUbicacion)
+    evento_actual = aliased(TallerFallaEvento)
+    ultimo_evento = aliased(TallerFallaEvento)
+
+    ultima_version = (
+        select(func.max(ubicacion_actual.version))
+        .where(ubicacion_actual.evento_id == evento.id)
+        .correlate(evento)
+        .scalar_subquery()
+    )
+    ultimo_resultado_id = (
+        select(func.max(ultimo_evento.id))
+        .where(
+            ultimo_evento.detalle_id == detalle.id,
+            ultimo_evento.tipo_evento.in_(("RESUELTA", "INCOMPLETA", "REABIERTA")),
+        )
+        .correlate(detalle)
+        .scalar_subquery()
+    )
+    es_actual = and_(
+        evento.id == ultimo_resultado_id,
+        evento.estado_nuevo == detalle.estado,
+        ubicacion.version == ultima_version,
+    )
+    stmt = (
+        select(1)
+        .select_from(ubicacion)
+        .join(evento, evento.id == ubicacion.evento_id)
+        .join(detalle, detalle.id == evento.detalle_id)
+        .where(detalle.solicitud_id == TallerSolicitud.id)
+    )
+    if ciudad_id is not None:
+        stmt = stmt.where(ubicacion.ciudad_id_snapshot == ciudad_id)
+    if taller_id is not None:
+        stmt = stmt.where(ubicacion.taller_id == taller_id)
+    if colaborador_id is not None:
+        colaborador = aliased(TallerResultadoColaborador)
+        stmt = stmt.where(
+            select(1).select_from(colaborador)
+            .where(colaborador.ubicacion_id == ubicacion.id, colaborador.taller_id == colaborador_id)
+            .exists()
+        )
+    alcance = (ambito or "TODOS").strip().upper()
+    if alcance == "ACTUAL":
+        stmt = stmt.where(es_actual)
+    elif alcance == "HISTORICO":
+        stmt = stmt.where(not_(es_actual))
+    return stmt.exists()
+
+
+
+class SupervisionMetricasRepository:
+    """Sub-servicio cohesivo extraído de SupervisionRepository."""
+
+    async def get_total_buses_en_taller(self, db: AsyncSession) -> int:
+        """Retorna el conteo de buses operativos marcados físicamente en taller."""
+        stmt = select(func.count(Bus.id)).where(Bus.en_taller == True, Bus.is_active == True)
+        res = await db.execute(stmt)
+        return res.scalar() or 0
+
+    async def get_conteos_por_estado(self, db: AsyncSession) -> Dict[str, int]:
+        """Agregación SQL nativa para contar órdenes de taller agrupadas por estado."""
+        stmt = select(TallerSolicitud.estado, func.count(TallerSolicitud.id)).group_by(TallerSolicitud.estado)
+        res = await db.execute(stmt)
+        return {row[0]: row[1] for row in res.all()}
+
+    async def get_conteos_fallas(self, db: AsyncSession) -> Tuple[int, int, int]:
+        """Agregación SQL nativa: (total_fallas, total_resueltas, fallas_bloqueadas)."""
+        stmt = select(
+            func.count(TallerSolicitudDetalle.id),
+            func.count(TallerSolicitudDetalle.id).filter(TallerSolicitudDetalle.resuelto == True),
+            func.count(TallerSolicitudDetalle.id).filter(
+                and_(TallerSolicitudDetalle.falta_repuesto == True, TallerSolicitudDetalle.resuelto == False)
+            ),
+        )
+        res = await db.execute(stmt)
+        row = res.one_or_none()
+        if not row:
+            return 0, 0, 0
+        return row[0] or 0, row[1] or 0, row[2] or 0
+
+    async def get_fallas_por_categoria(self, db: AsyncSession) -> List[Tuple[Optional[int], Optional[str], int]]:
+        """Agregación SQL nativa: agrupa conteo de fallas registradas por categoría."""
+        stmt = (
+            select(
+                CategoriaFalla.id,
+                CategoriaFalla.nombre,
+                func.count(TallerSolicitudDetalle.id),
+            )
+            .select_from(TallerSolicitudDetalle)
+            .outerjoin(FallaTaller, TallerSolicitudDetalle.falla_id == FallaTaller.id)
+            .outerjoin(CategoriaFalla, FallaTaller.categoria_id == CategoriaFalla.id)
+            .group_by(CategoriaFalla.id, CategoriaFalla.nombre)
+        )
+        res = await db.execute(stmt)
+        return [(r[0], r[1], r[2]) for r in res.all()]
+
+    async def get_mecanicos_con_carga(self, db: AsyncSession) -> List[dict]:
+        """
+        Retorna los mecánicos activos junto con el conteo de fallas activas asignadas.
+        Ejecuta 1 sola consulta SQL consolidada con agregación nativa.
+        """
+        if db.bind and db.bind.dialect.name == "postgresql":
+            sql = text("""
+                SELECT 
+                    u.id, 
+                    TRIM(CONCAT(u.nombre, ' ', COALESCE(u.apellido, ''))) as nombre_completo, 
+                    u.username,
+                    COUNT(DISTINCT a.id)::int as fallas_activas_count,
+                    (COUNT(DISTINCT a.id) = 0) as disponible
+                FROM usuarios u
+                JOIN roles r ON r.id = u.rol_id
+                LEFT JOIN taller_asignacion_fallas a ON a.mecanico_id = u.id AND a.is_activo = true
+                LEFT JOIN taller_solicitudes s ON s.id = a.solicitud_id AND s.estado != 'FINALIZADO'
+                WHERE r.nombre = 'MECANICO' AND u.is_active = true
+                GROUP BY u.id, u.nombre, u.apellido, u.username
+                ORDER BY fallas_activas_count ASC, u.nombre ASC;
+            """)
+            res = await db.execute(sql)
+            return [dict(row) for row in res.mappings().all()]
+
+        # Fallback ORM para SQLite (tests unitarios)
+        stmt = (
+            select(
+                Usuario.id,
+                Usuario.nombre,
+                Usuario.apellido,
+                Usuario.username,
+                func.count(TallerAsignacionFalla.id).label("fallas_activas_count"),
+            )
+            .join(Rol, Rol.id == Usuario.rol_id)
+            .outerjoin(
+                TallerAsignacionFalla,
+                (TallerAsignacionFalla.mecanico_id == Usuario.id)
+                & (TallerAsignacionFalla.is_activo == True),
+            )
+            .where(Rol.nombre == "MECANICO", Usuario.is_active == True)
+            .group_by(Usuario.id, Usuario.nombre, Usuario.apellido, Usuario.username)
+            .order_by(func.count(TallerAsignacionFalla.id).asc(), Usuario.nombre.asc())
+        )
+        res = await db.execute(stmt)
+        rows = []
+        for r in res.all():
+            nom = f"{r[1]} {r[2] or ''}".strip()
+            cnt = r[4] or 0
+            rows.append({
+                "id": r[0],
+                "nombre_completo": nom,
+                "username": r[3],
+                "fallas_activas_count": cnt,
+                "disponible": cnt == 0,
+            })
+        return rows
+
+    async def get_alertas_activas(self, db: AsyncSession) -> List[AlertaSupervisionDTO]:
+        """
+        Consulta analítica directa de alertas operacionales activas.
+        Ejecuta 1 sola consulta SQL con UNION ALL consolidando las condiciones de anomalía.
+        """
+        is_sqlite = db.bind and db.bind.dialect.name == "sqlite"
+        if is_sqlite:
+            horas_taller_expr = func.round(
+                (func.julianday("now") - func.julianday(TallerSolicitud.fecha_creacion)) * 24,
+                1,
+            )
+        else:
+            horas_taller_expr = func.round(
+                cast(func.extract("epoch", func.now() - TallerSolicitud.fecha_creacion) / 3600, Numeric),
+                1,
+            )
+        sev_taller_expr = case(
+            (horas_taller_expr >= settings.SUPERVISION_UMBRAL_TALLER_HORAS_CRITICA, literal("CRITICA")),
+            (horas_taller_expr >= settings.SUPERVISION_UMBRAL_TALLER_HORAS_ALTA, literal("ALTA")),
+            (horas_taller_expr >= settings.SUPERVISION_UMBRAL_TALLER_HORAS_MEDIA, literal("MEDIA")),
+            else_=literal("BAJA"),
+        )
+        q_ot_sin_ingreso = (
+            select(
+                literal("OT_SIN_INGRESO_TALLER").label("tipo"),
+                sev_taller_expr.label("severidad"),
+                TallerSolicitud.id.label("solicitud_id"),
+                func.coalesce(TallerSolicitud.n_bus, "S/N").label("n_bus"),
+                cast(literal(None), Integer).label("detalle_id"),
+                TallerSolicitud.estado.label("extra_info"),
+                horas_taller_expr.label("horas_acumuladas"),
+            )
+            .select_from(TallerSolicitud)
+            .where(
+                TallerSolicitud.estado.notin_(["FINALIZADO", "LIBERADO"]),
+                TallerSolicitud.fecha_primer_ingreso_taller.is_(None),
+                horas_taller_expr >= settings.SUPERVISION_UMBRAL_TALLER_HORAS_BAJA,
+            )
+        )
+
+        # 2. Alerta LIBERADO_TIEMPO_EXCEDIDO (buses en ruta con fallas pendientes prolongadas)
+        fecha_ref_liberado = func.coalesce(TallerSolicitud.fecha_liberacion, TallerSolicitud.fecha_creacion)
+        if is_sqlite:
+            horas_liberado_expr = func.round(
+                (func.julianday("now") - func.julianday(fecha_ref_liberado)) * 24,
+                1,
+            )
+        else:
+            horas_liberado_expr = func.round(
+                cast(func.extract("epoch", func.now() - fecha_ref_liberado) / 3600, Numeric),
+                1,
+            )
+        sev_liberado_expr = case(
+            (horas_liberado_expr >= settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_CRITICA, literal("CRITICA")),
+            (horas_liberado_expr >= settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_ALTA, literal("ALTA")),
+            (horas_liberado_expr >= settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_MEDIA, literal("MEDIA")),
+            else_=literal("BAJA"),
+        )
+        q_tiempo_liberado = (
+            select(
+                literal("LIBERADO_TIEMPO_EXCEDIDO").label("tipo"),
+                sev_liberado_expr.label("severidad"),
+                TallerSolicitud.id.label("solicitud_id"),
+                func.coalesce(TallerSolicitud.n_bus, "S/N").label("n_bus"),
+                cast(literal(None), Integer).label("detalle_id"),
+                cast(literal(None), String).label("extra_info"),
+                horas_liberado_expr.label("horas_acumuladas"),
+            )
+            .select_from(TallerSolicitud)
+            .where(
+                TallerSolicitud.estado == "LIBERADO",
+                horas_liberado_expr >= settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_BAJA,
+            )
+        )
+
+        stmt_union = union_all(q_ot_sin_ingreso, q_tiempo_liberado)
+        res = await db.execute(stmt_union)
+        alertas: List[AlertaSupervisionDTO] = []
+        for tipo, sev, sol_id, n_bus, det_id, extra, horas_acum in res.all():
+            bus_num = n_bus or BUS_SIN_NUMERO
+            horas_val = float(horas_acum) if horas_acum is not None else None
+            if tipo == TipoAlertaSupervision.OT_SIN_INGRESO_TALLER:
+                msg = formatear_mensaje_ot_sin_ingreso_taller(bus_num, horas_val or 0.0, estado=extra)
+                alertas.append(
+                    construir_alerta_supervision(
+                        tipo=tipo,
+                        severidad=sev,
+                        solicitud_id=sol_id,
+                        n_bus=bus_num,
+                        mensaje=msg,
+                        detalle_id=None,
+                        horas_acumuladas=horas_val,
+                    )
+                )
+            elif tipo == TipoAlertaSupervision.LIBERADO_TIEMPO_EXCEDIDO:
+                msg = formatear_mensaje_liberado_tiempo_excedido(bus_num, horas_val or 0.0)
+                alertas.append(
+                    construir_alerta_supervision(
+                        tipo=tipo,
+                        severidad=sev,
+                        solicitud_id=sol_id,
+                        n_bus=bus_num,
+                        mensaje=msg,
+                        detalle_id=None,
+                        horas_acumuladas=horas_val,
+                    )
+                )
+        alertas.sort(key=lambda a: a.solicitud_id, reverse=True)
+        return alertas
+
+    async def get_resumen_taller_consolidado(self, db: AsyncSession) -> ResumenTallerDTO:
+        """
+        Retorna el dashboard y KPIs completos del taller en exactamente 1 sola consulta SQL nativa con CTEs
+        y agregación JSON en PostgreSQL/Neon, reduciendo la latencia de ~1.16s a ~160ms.
+        Fallback transparente a agregaciones individuales en SQLite para tests.
+        """
+        if db.bind and db.bind.dialect.name == "postgresql":
+            sql = text("""
+                WITH estados_agg AS (
+                    SELECT 
+                        COUNT(*)::int as total_solicitudes,
+                        COUNT(*) FILTER (WHERE estado = 'REPORTADO')::int as reportadas,
+                        COUNT(*) FILTER (WHERE estado = 'PENDIENTE')::int as pendientes,
+                        COUNT(*) FILTER (WHERE estado = 'EN_REPARACION')::int as en_reparacion,
+                        COUNT(*) FILTER (WHERE estado = 'LIBERADO')::int as liberadas,
+                        COUNT(*) FILTER (WHERE estado = 'FINALIZADO')::int as finalizadas
+                    FROM taller_solicitudes
+                ),
+                buses_taller_agg AS (
+                    SELECT COUNT(*)::int as buses_en_taller
+                    FROM buses
+                    WHERE en_taller = true AND is_active = true
+                ),
+                fallas_agg AS (
+                    SELECT 
+                        COUNT(*)::int as total_fallas,
+                        COUNT(*) FILTER (WHERE resuelto = true)::int as total_resueltas,
+                        COUNT(*) FILTER (WHERE falta_repuesto = true AND resuelto = false)::int as fallas_bloqueadas
+                    FROM taller_solicitud_detalles
+                ),
+                categorias_agg AS (
+                    SELECT 
+                        COALESCE(json_agg(
+                            json_build_object(
+                                'categoria_id', cat_data.id,
+                                'categoria_nombre', COALESCE(cat_data.nombre, 'Personalizada / Sin Categoría'),
+                                'total_fallas', cat_data.cnt
+                            ) ORDER BY cat_data.cnt DESC
+                        ), '[]'::json) as fallas_por_categoria
+                    FROM (
+                        SELECT cf.id, cf.nombre, COUNT(d.id)::int as cnt
+                        FROM taller_solicitud_detalles d
+                        LEFT JOIN fallas_taller ft ON ft.id = d.falla_id
+                        LEFT JOIN categorias_falla cf ON cf.id = ft.categoria_id
+                        GROUP BY cf.id, cf.nombre
+                    ) cat_data
+                ),
+                buses_activos_agg AS (
+                    SELECT COALESCE(json_agg(DISTINCT n_bus) FILTER (WHERE n_bus IS NOT NULL), '[]'::json) as buses_activos
+                    FROM taller_solicitudes
+                    WHERE estado != 'FINALIZADO' AND n_bus IS NOT NULL
+                ),
+                alertas_union AS (
+                    SELECT 
+                        'OT_SIN_INGRESO_TALLER' as tipo,
+                        CASE 
+                            WHEN EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600 >= :umbral_taller_critica THEN 'CRITICA'
+                            WHEN EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600 >= :umbral_taller_alta THEN 'ALTA'
+                            WHEN EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600 >= :umbral_taller_media THEN 'MEDIA'
+                            ELSE 'BAJA'
+                        END as severidad,
+                        s.id as solicitud_id,
+                        COALESCE(s.n_bus, 'S/N') as n_bus,
+                        NULL::int as detalle_id,
+                        CASE
+                            WHEN EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600 >= 48 THEN
+                                'Bus ' || COALESCE(s.n_bus, 'S/N') || ' tiene OT activa hace ' ||
+                                ROUND((EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 86400)::numeric, 1)::text ||
+                                ' días sin haber ingresado a taller'
+                            ELSE
+                                'Bus ' || COALESCE(s.n_bus, 'S/N') || ' tiene OT activa hace ' ||
+                                ROUND(EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600)::text ||
+                                ' horas sin haber ingresado a taller'
+                        END as mensaje,
+                        ROUND((EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600)::numeric, 1) as horas_acumuladas
+                    FROM taller_solicitudes s
+                    WHERE s.estado NOT IN ('FINALIZADO', 'LIBERADO')
+                      AND s.fecha_primer_ingreso_taller IS NULL
+                      AND EXTRACT(EPOCH FROM (now() - s.fecha_creacion)) / 3600 >= :umbral_taller_baja
+
+                    UNION ALL
+
+                    SELECT 
+                        'LIBERADO_TIEMPO_EXCEDIDO' as tipo,
+                        CASE 
+                            WHEN EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 3600 >= :umbral_liberado_critica THEN 'CRITICA'
+                            WHEN EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 3600 >= :umbral_liberado_alta THEN 'ALTA'
+                            WHEN EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 3600 >= :umbral_liberado_media THEN 'MEDIA'
+                            ELSE 'BAJA'
+                        END as severidad,
+                        s.id as solicitud_id,
+                        COALESCE(s.n_bus, 'S/N') as n_bus,
+                        NULL::int as detalle_id,
+                        'Bus ' || COALESCE(s.n_bus, 'S/N') || ' lleva ' || 
+                        ROUND(EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 86400)::text || 
+                        ' días circulando en estado LIBERADO con fallas pendientes' as mensaje,
+                        ROUND((EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 3600)::numeric, 1) as horas_acumuladas
+                    FROM taller_solicitudes s
+                    WHERE s.estado = 'LIBERADO'
+                      AND EXTRACT(EPOCH FROM (now() - COALESCE(s.fecha_liberacion, s.fecha_creacion))) / 3600 >= :umbral_liberado_baja
+                ),
+                alertas_agg AS (
+                    SELECT 
+                        COALESCE(json_agg(
+                            json_build_object(
+                                'tipo', tipo,
+                                'severidad', severidad,
+                                'solicitud_id', solicitud_id,
+                                'n_bus', n_bus,
+                                'detalle_id', detalle_id,
+                                'mensaje', mensaje,
+                                'horas_acumuladas', horas_acumuladas
+                            ) ORDER BY solicitud_id DESC
+                        ), '[]'::json) as alertas_json
+                    FROM alertas_union
+                )
+                SELECT 
+                    e.total_solicitudes,
+                    e.reportadas,
+                    e.pendientes,
+                    e.en_reparacion,
+                    e.liberadas,
+                    e.finalizadas,
+                    bt.buses_en_taller,
+                    f.fallas_bloqueadas,
+                    f.total_fallas,
+                    f.total_resueltas,
+                    c.fallas_por_categoria,
+                    ba.buses_activos,
+                    al.alertas_json
+                FROM estados_agg e
+                CROSS JOIN buses_taller_agg bt
+                CROSS JOIN fallas_agg f
+                CROSS JOIN categorias_agg c
+                CROSS JOIN buses_activos_agg ba
+                CROSS JOIN alertas_agg al;
+            """)
+            params_resumen = {
+                "umbral_taller_baja": settings.SUPERVISION_UMBRAL_TALLER_HORAS_BAJA,
+                "umbral_taller_media": settings.SUPERVISION_UMBRAL_TALLER_HORAS_MEDIA,
+                "umbral_taller_alta": settings.SUPERVISION_UMBRAL_TALLER_HORAS_ALTA,
+                "umbral_taller_critica": settings.SUPERVISION_UMBRAL_TALLER_HORAS_CRITICA,
+                "umbral_liberado_baja": settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_BAJA,
+                "umbral_liberado_media": settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_MEDIA,
+                "umbral_liberado_alta": settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_ALTA,
+                "umbral_liberado_critica": settings.SUPERVISION_UMBRAL_LIBERADO_HORAS_CRITICA,
+            }
+            res = await db.execute(sql, params_resumen)
+            row = res.mappings().first()
+            if row:
+                tot_s = row["total_solicitudes"] or 0
+                rep = row["reportadas"] or 0
+                pen = row["pendientes"] or 0
+                en_rep = row["en_reparacion"] or 0
+                lib = row["liberadas"] or 0
+                fin = row["finalizadas"] or 0
+                bus_t = row["buses_en_taller"] or 0
+                bloq = row["fallas_bloqueadas"] or 0
+                tot_f = row["total_fallas"] or 0
+                res_f = row["total_resueltas"] or 0
+
+                cats_raw = row["fallas_por_categoria"] or []
+                if isinstance(cats_raw, str):
+                    cats_raw = json.loads(cats_raw)
+
+                buses_raw = row["buses_activos"] or []
+                if isinstance(buses_raw, str):
+                    buses_raw = json.loads(buses_raw)
+
+                alerts_raw = row["alertas_json"] or []
+                if isinstance(alerts_raw, str):
+                    alerts_raw = json.loads(alerts_raw)
+
+                pct = calcular_porcentaje_resolucion(tot_f, res_f)
+
+                return ResumenTallerDTO(
+                    metricas_estado=MetricasEstadoDTO(
+                        total_solicitudes=tot_s,
+                        reportadas=rep,
+                        pendientes=pen,
+                        en_reparacion=en_rep,
+                        liberadas=lib,
+                        finalizadas=fin,
+                        buses_fisicamente_en_taller=bus_t,
+                        fallas_bloqueadas_por_repuesto=bloq,
+                    ),
+                    porcentaje_resolucion_fallas=pct,
+                    total_fallas_registradas=tot_f,
+                    total_fallas_resueltas=res_f,
+                    fallas_por_categoria=[CategoriaFrecuenciaDTO(**c) for c in cats_raw],
+                    buses_activos_taller=list(buses_raw),
+                    alertas=[AlertaSupervisionDTO(**a) for a in alerts_raw],
+                )
+
+        # Fallback para SQLite (entorno de pruebas local)
+        conteos_estado = await self.get_conteos_por_estado(db)
+        total_solicitudes = sum(conteos_estado.values())
+        reportadas = conteos_estado.get("REPORTADO", 0)
+        pendientes = conteos_estado.get("PENDIENTE", 0)
+        en_reparacion = conteos_estado.get("EN_REPARACION", 0)
+        liberadas = conteos_estado.get("LIBERADO", 0)
+        finalizadas = conteos_estado.get("FINALIZADO", 0)
+
+        buses_en_taller_count = await self.get_total_buses_en_taller(db)
+        total_fallas, total_resueltas, fallas_bloqueadas_por_repuesto = await self.get_conteos_fallas(db)
+        fallas_cat_raw = await self.get_fallas_por_categoria(db)
+
+        alertas = await self.get_alertas_activas(db)
+        buses_activos = await self.get_buses_activos_taller(db)
+
+        metricas_estado = MetricasEstadoDTO(
+            total_solicitudes=total_solicitudes,
+            reportadas=reportadas,
+            pendientes=pendientes,
+            en_reparacion=en_reparacion,
+            liberadas=liberadas,
+            finalizadas=finalizadas,
+            buses_fisicamente_en_taller=buses_en_taller_count,
+            fallas_bloqueadas_por_repuesto=fallas_bloqueadas_por_repuesto,
+        )
+
+        pct_resolucion = calcular_porcentaje_resolucion(total_fallas, total_resueltas)
+
+        fallas_por_categoria = [
+            CategoriaFrecuenciaDTO(
+                categoria_id=row[0],
+                categoria_nombre=row[1] or CATEGORIA_SIN_ASIGNAR_NOMBRE,
+                total_fallas=row[2],
+            )
+            for row in fallas_cat_raw
+        ]
+        fallas_por_categoria.sort(key=lambda x: x.total_fallas, reverse=True)
+
+        return ResumenTallerDTO(
+            metricas_estado=metricas_estado,
+            porcentaje_resolucion_fallas=pct_resolucion,
+            total_fallas_registradas=total_fallas,
+            total_fallas_resueltas=total_resueltas,
+            fallas_por_categoria=fallas_por_categoria,
+            buses_activos_taller=buses_activos,
+            alertas=alertas,
+        )
+
+    async def get_buses_activos_taller(self, db: AsyncSession) -> List[str]:
+        """Retorna lista única de números de bus actualmente en órdenes abiertas."""
+        stmt = (
+            select(TallerSolicitud.n_bus)
+            .where(TallerSolicitud.estado != "FINALIZADO", TallerSolicitud.n_bus.isnot(None))
+            .distinct()
+        )
+        res = await db.execute(stmt)
+        return [r[0] for r in res.all() if r[0]]

@@ -1,0 +1,633 @@
+import logging
+from datetime import datetime, timezone
+from typing import List, Optional
+from fastapi import UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import BusinessRuleException, NotFoundException, PermissionException
+from app.modules.taller.models.taller_solicitud import TallerSolicitud
+from app.modules.auth.constants import RolUsuario
+from app.modules.taller.constants import EstadoSolicitud, EstadoFalla, TipoEventoFalla
+from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
+from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
+from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
+from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
+from app.modules.taller.dtos import (
+    AgregarFallaDTO,
+    CheckFallaDTO,
+    DetalleUpdateDTO,
+    EditarFallaDTO,
+    MecanicoResumenDTO,
+    ReportarRepuestoDTO,
+    ResolverFallaSupervisoraDTO,
+    SolicitudDTO,
+)
+from app.modules.taller.repository.taller_repository import (
+    TallerRepository,
+    taller_repository,
+)
+from app.modules.taller.utils import (
+    calcular_duracion_minutos,
+    describir_detalle_averia,
+)
+from app.modules.taller.services.mappers import orm_to_solicitud_dto
+from app.modules.taller.services.bitacora_textos import agregar_texto, formatear_reparacion
+from app.modules.taller.services.estadias_helper import (
+    asegurar_ingreso_taller_y_estadia,
+    attach_comentario_safe,
+    attach_mecanico_safe,
+)
+from app.modules.taller.services.bitacora_adjuntos import guardar_adjuntos_bitacora
+from app.modules.taller.services.trazabilidad_fallas import registrar_evento_falla
+
+from app.modules.taller.services.trazabilidad_estados import RegistroEstadoOT, registrar_evento_estado
+
+from app.modules.taller.services.aprobacion_ot_service import AprobacionOT, aprobar_como_ot
+
+from app.modules.taller.services.revision_falla_service import (
+    aprobar_detalle, exigir_falla_aprobada, puede_aprobar_reporte,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def resolver_fecha_reporte_valor(
+    fecha_reporte_raw: Optional[datetime], rol_reportante: str, ahora: datetime,
+) -> datetime:
+    """Valida el reporte histórico sin modificar las fechas de auditoría."""
+    if fecha_reporte_raw is None:
+        return ahora
+    if (rol_reportante or "").upper().strip() not in (RolUsuario.SUPERVISOR.value, RolUsuario.ADMIN.value):
+        raise PermissionException("Solo supervisores y administradores pueden indicar fecha_reporte")
+    fecha_reporte = fecha_reporte_raw.astimezone(timezone.utc)
+    if fecha_reporte > ahora:
+        raise BusinessRuleException("La fecha de reporte no puede ser futura")
+    return fecha_reporte
+
+
+def resolver_fecha_reporte(
+    dto: AgregarFallaDTO, rol_reportante: str, ahora: datetime,
+) -> datetime:
+    """Valida el reporte histórico desde AgregarFallaDTO sin modificar las fechas de auditoría."""
+    return resolver_fecha_reporte_valor(dto.fecha_reporte, rol_reportante, ahora)
+
+
+
+class AveriasResolucionMixin:
+    """Sub-servicio cohesivo extraído de AveriasService."""
+
+    async def check_detalle(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        mecanico_id: int,
+        resuelto: Optional[bool] = None,
+        mecanico_nombre: Optional[str] = None,
+        mecanico_resolvio_id: Optional[int] = None,
+        estado: Optional[EstadoFalla] = None,
+        motivo_incompleto: Optional[str] = None,
+        comentario: Optional[str] = None,
+        fotos: Optional[List[UploadFile]] = None,
+        dto: Optional[CheckFallaDTO] = None,
+        actor_rol: Optional[str] = None,
+    ) -> DetalleUpdateDTO:
+        """Actualiza el estado de una falla (PENDIENTE, INCOMPLETA, RESUELTA) retornando un DTO atómico."""
+        if dto is not None:
+            from app.modules.taller.services.resultado_falla_service import resultado_falla_service
+            return await resultado_falla_service.registrar(
+                db, solicitud_id, detalle_id, mecanico_id, mecanico_nombre,
+                actor_rol or "MECANICO", dto, fotos,
+            )
+        target_estado: EstadoFalla
+        if estado is not None:
+            target_estado = estado
+        elif resuelto is not None:
+            target_estado = EstadoFalla.RESUELTA if resuelto else EstadoFalla.PENDIENTE
+        else:
+            target_estado = EstadoFalla.RESUELTA
+
+        logger.info(
+            "[MANTENCION] Check detalle atómico | solicitud_id=%s | detalle_id=%s | usuario_id=%s | target_estado=%s | resolutor_id=%s",
+            solicitud_id,
+            detalle_id,
+            mecanico_id,
+            target_estado.value,
+            mecanico_resolvio_id,
+        )
+        await self.repo.lock_solicitud_estado(db, solicitud_id)
+        detalle_target = await self.repo.get_detalle_operacional(
+            db, solicitud_id, detalle_id
+        )
+        if not detalle_target:
+            if not await self.repo.check_solicitud_exists(db, solicitud_id):
+                raise NotFoundException("Solicitud de taller no encontrada")
+            raise NotFoundException("Detalle de falla no encontrado")
+
+        exigir_falla_aprobada(detalle_target)
+        now = datetime.now(timezone.utc)
+        estado_anterior = detalle_target.estado
+        is_resuelta = target_estado == EstadoFalla.RESUELTA
+        detalle_target.estado = target_estado.value
+        detalle_target.resuelto = is_resuelta
+
+        actor_nom = mecanico_nombre or "Mecánico"
+        u_mec = None
+        if not mecanico_nombre:
+            u_mec = await self.repo.get_usuario_by_id(db, mecanico_id)
+            if u_mec:
+                actor_nom = u_mec.nombre_completo
+
+        falla_nom = describir_detalle_averia(detalle_target)
+        resolutor_nom = None
+
+        asigs_activas = await self.repo.get_asignaciones_activas(
+            db, solicitud_id=solicitud_id, detalles_ids=[detalle_id]
+        )
+
+        mecanicos_resolvieron_dtos: List[MecanicoResumenDTO] = []
+        nombres_equipo: List[str] = []
+        vistos_ids = set()
+
+        for asig in asigs_activas:
+            mec = asig.mecanico
+            if mec and mec.id not in vistos_ids:
+                vistos_ids.add(mec.id)
+                nombres_equipo.append(mec.nombre_completo)
+                mecanicos_resolvieron_dtos.append(
+                    MecanicoResumenDTO(id=mec.id, nombre=mec.nombre_completo)
+                )
+
+        if target_estado == EstadoFalla.RESUELTA:
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = True
+
+            resolutor_id = (
+                mecanico_resolvio_id if mecanico_resolvio_id else mecanico_id
+            )
+            u_resolutor = None
+            resolutor_nom = actor_nom
+            if resolutor_id and resolutor_id != mecanico_id:
+                u_resolutor = await self.repo.get_usuario_by_id(db, resolutor_id)
+                if not u_resolutor or not u_resolutor.is_active:
+                    raise BusinessRuleException(
+                        "El mecánico resolutor indicado no existe o se encuentra inactivo"
+                    )
+                resolutor_nom = u_resolutor.nombre_completo
+            elif u_mec:
+                u_resolutor = u_mec
+
+            if resolutor_id and resolutor_id not in vistos_ids and not asigs_activas:
+                vistos_ids.add(resolutor_id)
+                nombres_equipo.append(resolutor_nom)
+                mecanicos_resolvieron_dtos.append(
+                    MecanicoResumenDTO(id=resolutor_id, nombre=resolutor_nom)
+                )
+
+            detalle_target.mecanico_resolvio_id = resolutor_id
+            detalle_target.fecha_resolucion = now
+            detalle_target.motivo_incompleto = None
+            if u_resolutor:
+                detalle_target.mecanico_resolvio = u_resolutor
+
+            if len(nombres_equipo) > 1:
+                resolutor_str = ", ".join(nombres_equipo)
+                texto_check = formatear_reparacion(falla_nom, nombres_equipo)
+                resolutor_nom = resolutor_str
+            elif len(nombres_equipo) == 1:
+                resolutor_nom = nombres_equipo[0]
+                if resolutor_id != mecanico_id:
+                    texto_check = formatear_reparacion(falla_nom, [resolutor_nom])
+                else:
+                    texto_check = formatear_reparacion(falla_nom, [])
+            else:
+                texto_check = formatear_reparacion(falla_nom, [])
+                mecanicos_resolvieron_dtos.append(
+                    MecanicoResumenDTO(id=mecanico_id, nombre=actor_nom)
+                )
+            tipo_check = "RESOLUCION"
+
+        elif target_estado == EstadoFalla.INCOMPLETA:
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = False
+
+            detalle_target.mecanico_resolvio_id = None
+            detalle_target.mecanico_resolvio = None
+            detalle_target.fecha_resolucion = None
+            motivo_limpio = (motivo_incompleto or "").strip() or None
+            detalle_target.motivo_incompleto = motivo_limpio
+
+            texto_check = agregar_texto(f"Incompleta: {falla_nom}", motivo_limpio)
+            tipo_check = "AVANCE"
+            resolutor_nom = None
+            mecanicos_resolvieron_dtos = []
+
+        else:  # EstadoFalla.PENDIENTE
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = False
+
+            detalle_target.mecanico_resolvio_id = None
+            detalle_target.mecanico_resolvio = None
+            detalle_target.fecha_resolucion = None
+            detalle_target.motivo_incompleto = None
+
+            texto_check = f"Reapertura: {falla_nom}"
+            tipo_check = "REAPERTURA"
+            resolutor_nom = None
+            mecanicos_resolvieron_dtos = []
+
+        observacion = (comentario or "").strip()
+        if observacion and not (
+            target_estado == EstadoFalla.INCOMPLETA
+            and observacion == (detalle_target.motivo_incompleto or "")
+        ):
+            texto_check = agregar_texto(texto_check, observacion)
+
+        db.add(detalle_target)
+
+        comentario_entry = TallerSolicitudComentario(
+            solicitud_id=solicitud_id,
+            usuario_id=mecanico_id,
+            tipo=tipo_check,
+            comentario=texto_check,
+            fecha_registro=now,
+        )
+        if u_mec:
+            comentario_entry.usuario = u_mec
+        self.repo.add_comentario(db, comentario_entry)
+        await self.repo.touch_fecha_actualizacion(db, solicitud_id, now)
+        await guardar_adjuntos_bitacora(
+            db,
+            comentario=comentario_entry,
+            solicitud_id=solicitud_id,
+            detalle_id=detalle_id,
+            usuario_id=mecanico_id,
+            fotos=fotos,
+        )
+        tipo_evento = {
+            EstadoFalla.RESUELTA: TipoEventoFalla.RESUELTA.value,
+            EstadoFalla.INCOMPLETA: TipoEventoFalla.INCOMPLETA.value,
+            EstadoFalla.PENDIENTE: TipoEventoFalla.REABIERTA.value,
+        }[target_estado]
+        registrar_evento_falla(
+            db,
+            self.repo,
+            detalle_id=detalle_target.id,
+            tipo_evento=tipo_evento,
+            actor_id=mecanico_id,
+            actor_nombre=actor_nom,
+            estado_anterior=estado_anterior,
+            estado_nuevo=detalle_target.estado,
+            fecha_evento=now,
+            comentario=observacion or detalle_target.motivo_incompleto,
+            mecanicos_resolutores=mecanicos_resolvieron_dtos if is_resuelta else [],
+        )
+
+        await db.commit()
+        return DetalleUpdateDTO(
+            detalle_id=detalle_target.id,
+            solicitud_id=solicitud_id,
+            estado=detalle_target.estado,
+            motivo_incompleto=detalle_target.motivo_incompleto,
+            resuelto=detalle_target.resuelto,
+            falta_repuesto=getattr(detalle_target, "falta_repuesto", False),
+            mecanico_resolvio_id=detalle_target.mecanico_resolvio_id,
+            mecanico_resolvio_nombre=resolutor_nom if is_resuelta else None,
+            mecanicos_resolvieron=mecanicos_resolvieron_dtos if is_resuelta else [],
+            comentario_repuesto=getattr(detalle_target, "comentario_repuesto", None),
+            fecha_resolucion=detalle_target.fecha_resolucion,
+        )
+
+    async def reportar_repuesto(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        dto: ReportarRepuestoDTO,
+        mecanico_id: int,
+        mecanico_nombre: Optional[str] = None,
+    ) -> DetalleUpdateDTO:
+        """Reporta si una falla no puede continuar por falta de repuestos."""
+        logger.info(
+            "[MANTENCION] Reportando repuesto atómico | solicitud_id=%s, detalle_id=%s, falta=%s",
+            solicitud_id,
+            detalle_id,
+            dto.falta_repuesto,
+        )
+        await self.repo.lock_solicitud_estado(db, solicitud_id)
+        detalle = await self.repo.get_detalle_operacional(db, solicitud_id, detalle_id)
+        if not detalle:
+            if not await self.repo.check_solicitud_exists(db, solicitud_id):
+                raise NotFoundException("Solicitud de taller no encontrada")
+            raise NotFoundException(
+                f"Detalle con ID {detalle_id} no encontrado en la solicitud"
+            )
+
+        exigir_falla_aprobada(detalle)
+        if dto.falta_repuesto and getattr(detalle, "resuelto", False):
+            raise BusinessRuleException(
+                "No se puede reportar falta de repuesto en una falla que ya fue marcada como resuelta. "
+                "Si la falla requiere nueva intervención, desmarque primero su resolución."
+            )
+
+        detalle.falta_repuesto = dto.falta_repuesto
+        detalle.comentario_repuesto = (
+            dto.comentario.strip() if dto.comentario else None
+        )
+
+        now = datetime.now(timezone.utc)
+        tipo_accion = (
+            "FALTA_REPUESTO" if dto.falta_repuesto else "REPUESTO_DISPONIBLE"
+        )
+
+        if not mecanico_nombre:
+            u_mec = await self.repo.get_usuario_by_id(db, mecanico_id)
+            mec_nom = u_mec.nombre_completo if u_mec else "Mecánico"
+        else:
+            u_mec = None
+            mec_nom = mecanico_nombre
+
+        falla_nom = describir_detalle_averia(detalle)
+        estado_str = (
+            "Falta repuesto" if dto.falta_repuesto else "Repuesto disponible"
+        )
+
+        texto = agregar_texto(f"{estado_str}: {falla_nom}", dto.comentario)
+
+        comentario_entry = TallerSolicitudComentario(
+            solicitud_id=solicitud_id,
+            usuario_id=mecanico_id,
+            tipo=tipo_accion,
+            comentario=texto,
+            fecha_registro=now,
+        )
+        if u_mec:
+            comentario_entry.usuario = u_mec
+        self.repo.add_comentario(db, comentario_entry)
+        await self.repo.touch_fecha_actualizacion(db, solicitud_id, now)
+        registrar_evento_falla(
+            db,
+            self.repo,
+            detalle_id=detalle.id,
+            tipo_evento=(
+                TipoEventoFalla.FALTA_REPUESTO_ACTIVADA.value
+                if dto.falta_repuesto
+                else TipoEventoFalla.FALTA_REPUESTO_RETIRADA.value
+            ),
+            actor_id=mecanico_id,
+            actor_nombre=mec_nom,
+            estado_anterior=detalle.estado,
+            estado_nuevo=detalle.estado,
+            fecha_evento=now,
+            comentario=detalle.comentario_repuesto,
+        )
+
+        await db.commit()
+        return DetalleUpdateDTO(
+            detalle_id=detalle.id,
+            solicitud_id=solicitud_id,
+            resuelto=getattr(detalle, "resuelto", False),
+            falta_repuesto=detalle.falta_repuesto,
+            mecanico_resolvio_id=getattr(detalle, "mecanico_resolvio_id", None),
+            mecanico_resolvio_nombre=None,
+            comentario_repuesto=detalle.comentario_repuesto,
+            fecha_resolucion=getattr(detalle, "fecha_resolucion", None),
+        )
+
+    async def resolver_falla_supervisora(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        detalle_id: int,
+        dto: ResolverFallaSupervisoraDTO,
+        supervisor_id: int,
+        supervisor_nombre: Optional[str] = None,
+        fotos: Optional[List[UploadFile]] = None,
+    ) -> DetalleUpdateDTO:
+        """Permite a la supervisora marcar una falla como resuelta indicando qué mecánico la arregló."""
+        logger.info(
+            "[MANTENCION] Supervisora gestionando resolución de falla | solicitud_id=%s | detalle_id=%s | supervisor_id=%s | resuelto=%s | mecanico_id=%s",
+            solicitud_id,
+            detalle_id,
+            supervisor_id,
+            dto.resuelto,
+            dto.mecanico_id,
+        )
+        await self.repo.lock_solicitud_estado(db, solicitud_id)
+        solicitud = await self.repo.get_solicitud_con_detalles(db, solicitud_id)
+        if not solicitud:
+            raise NotFoundException("Solicitud de taller no encontrada")
+
+        if solicitud.estado == EstadoSolicitud.FINALIZADO.value:
+            raise BusinessRuleException(
+                "No se pueden modificar fallas de una solicitud que ya ha sido finalizada"
+            )
+
+        detalle_target = None
+        if hasattr(solicitud, "detalles") and solicitud.detalles:
+            for det in solicitud.detalles:
+                if det.id == detalle_id:
+                    detalle_target = det
+                    break
+
+        if not detalle_target:
+            detalle_target = await self.repo.get_detalle_operacional(
+                db, solicitud_id, detalle_id
+            )
+
+        if not detalle_target:
+            raise NotFoundException(
+                "Detalle de falla no encontrado en la orden de taller"
+            )
+
+        exigir_falla_aprobada(detalle_target)
+        now = datetime.now(timezone.utc)
+        fecha_cambio_estado = dto.fecha_cambio_estado or now
+        estado_anterior = detalle_target.estado
+        falla_nom = describir_detalle_averia(detalle_target)
+
+        sup_nom = supervisor_nombre
+        if not sup_nom:
+            u_sup = await self.repo.get_usuario_by_id(db, supervisor_id)
+            sup_nom = u_sup.nombre_completo if u_sup else "Supervisora"
+
+        target_estado = dto.effective_estado
+        is_resuelta = target_estado == EstadoFalla.RESUELTA
+        detalle_target.estado = target_estado.value
+        detalle_target.resuelto = is_resuelta
+        detalle_target.fecha_cambio_estado = fecha_cambio_estado
+
+        mec_nom = None
+
+        asigs_activas = await self.repo.get_asignaciones_activas(
+            db, solicitud_id=solicitud_id, detalles_ids=[detalle_id]
+        )
+
+        mecanicos_resolvieron_dtos: List[MecanicoResumenDTO] = []
+        nombres_equipo: List[str] = []
+        vistos_ids = set()
+
+        for asig in asigs_activas:
+            mec = asig.mecanico
+            if mec and mec.id not in vistos_ids:
+                vistos_ids.add(mec.id)
+                nombres_equipo.append(mec.nombre_completo)
+                mecanicos_resolvieron_dtos.append(
+                    MecanicoResumenDTO(id=mec.id, nombre=mec.nombre_completo)
+                )
+
+        if target_estado == EstadoFalla.RESUELTA:
+            mecs_ids_dto = dto.effective_mecanicos_ids
+            if not mecs_ids_dto and not asigs_activas:
+                raise BusinessRuleException(
+                    "Debe indicar al menos un mecánico que realizó la reparación de la avería"
+                )
+
+            # Validar y registrar cada mecánico seleccionado por el supervisor
+            primer_mec_obj = None
+            ids_asig_activa = {asig.mecanico_id for asig in asigs_activas}
+
+            for mec_id_item in mecs_ids_dto:
+                u_mec_item = await self.repo.get_usuario_by_id(db, mec_id_item)
+                if not u_mec_item or not u_mec_item.is_active:
+                    raise BusinessRuleException(
+                        f"El mecánico con ID {mec_id_item} no existe o no se encuentra activo en el sistema"
+                    )
+                if mec_id_item not in vistos_ids:
+                    vistos_ids.add(mec_id_item)
+                    nombres_equipo.append(u_mec_item.nombre_completo)
+                    mecanicos_resolvieron_dtos.append(
+                        MecanicoResumenDTO(id=mec_id_item, nombre=u_mec_item.nombre_completo)
+                    )
+                if primer_mec_obj is None:
+                    primer_mec_obj = u_mec_item
+
+                # Crear asignación si el mecánico seleccionado no tenía una activa
+                if mec_id_item not in ids_asig_activa:
+                    nueva_asig = TallerAsignacionFalla(
+                        solicitud_id=solicitud_id,
+                        detalle_id=detalle_id,
+                        mecanico_id=mec_id_item,
+                        asignado_por_id=supervisor_id,
+                        origen="SUPERVISOR",
+                        is_activo=True,
+                        fecha_asignacion=now,
+                        resuelto_en_esta_asignacion=True,
+                    )
+                    nueva_asig.mecanico = u_mec_item
+                    self.repo.add_asignacion_falla(db, nueva_asig)
+                    ids_asig_activa.add(mec_id_item)
+
+            # Marcar TODAS las asignaciones activas previas como resueltas
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = True
+
+            # El campo singular apunta al primer mecánico del DTO (o al primero de la cuadrilla)
+            resolutor_id_principal = (
+                mecs_ids_dto[0] if mecs_ids_dto
+                else (asigs_activas[0].mecanico_id if asigs_activas else None)
+            )
+            detalle_target.mecanico_resolvio_id = resolutor_id_principal
+            detalle_target.fecha_resolucion = fecha_cambio_estado
+            detalle_target.motivo_incompleto = None
+            if primer_mec_obj and resolutor_id_principal == primer_mec_obj.id:
+                detalle_target.mecanico_resolvio = primer_mec_obj
+            db.add(detalle_target)
+
+            if len(nombres_equipo) > 1:
+                mec_nom = ", ".join(nombres_equipo)
+                texto_check = formatear_reparacion(falla_nom, nombres_equipo)
+            elif len(nombres_equipo) == 1:
+                mec_nom = nombres_equipo[0]
+                texto_check = formatear_reparacion(falla_nom, nombres_equipo)
+            else:
+                mec_nom = "Mecánico"
+                texto_check = formatear_reparacion(falla_nom, [])
+
+            texto_check = agregar_texto(texto_check, dto.comentario)
+            tipo_check = "RESOLUCION"
+
+        elif target_estado == EstadoFalla.INCOMPLETA:
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = False
+
+            detalle_target.mecanico_resolvio_id = None
+            detalle_target.mecanico_resolvio = None
+            motivo_limpio = (dto.motivo_incompleto or dto.comentario or "").strip() or None
+            detalle_target.motivo_incompleto = motivo_limpio
+            db.add(detalle_target)
+
+            texto_check = agregar_texto(f"Incompleta: {falla_nom}", motivo_limpio)
+            if dto.comentario and dto.comentario.strip() != motivo_limpio:
+                texto_check = agregar_texto(texto_check, dto.comentario)
+            tipo_check = "AVANCE"
+            mec_nom = None
+            mecanicos_resolvieron_dtos = []
+
+        else:  # EstadoFalla.PENDIENTE
+            for asig in asigs_activas:
+                asig.resuelto_en_esta_asignacion = False
+
+            detalle_target.mecanico_resolvio_id = None
+            detalle_target.mecanico_resolvio = None
+            detalle_target.motivo_incompleto = None
+            db.add(detalle_target)
+
+            texto_check = agregar_texto(f"Reapertura: {falla_nom}", dto.comentario)
+            tipo_check = "REAPERTURA"
+            mec_nom = None
+            mecanicos_resolvieron_dtos = []
+
+        comentario_entry = TallerSolicitudComentario(
+            solicitud_id=solicitud_id,
+            usuario_id=supervisor_id,
+            tipo=tipo_check,
+            comentario=texto_check,
+            fecha_registro=now,
+            fecha_evento=fecha_cambio_estado,
+        )
+        self.repo.add_comentario(db, comentario_entry)
+        await self.repo.touch_fecha_actualizacion(db, solicitud_id, now)
+        await guardar_adjuntos_bitacora(
+            db,
+            comentario=comentario_entry,
+            solicitud_id=solicitud_id,
+            detalle_id=detalle_id,
+            usuario_id=supervisor_id,
+            fotos=fotos,
+        )
+        tipo_evento = {
+            EstadoFalla.RESUELTA: TipoEventoFalla.RESUELTA.value,
+            EstadoFalla.INCOMPLETA: TipoEventoFalla.INCOMPLETA.value,
+            EstadoFalla.PENDIENTE: TipoEventoFalla.REABIERTA.value,
+        }[target_estado]
+        registrar_evento_falla(
+            db,
+            self.repo,
+            detalle_id=detalle_target.id,
+            tipo_evento=tipo_evento,
+            actor_id=supervisor_id,
+            actor_nombre=sup_nom,
+            estado_anterior=estado_anterior,
+            estado_nuevo=detalle_target.estado,
+            fecha_evento=fecha_cambio_estado,
+            comentario=dto.comentario or detalle_target.motivo_incompleto,
+            mecanicos_resolutores=mecanicos_resolvieron_dtos if is_resuelta else [],
+        )
+
+        await db.commit()
+        return DetalleUpdateDTO(
+            detalle_id=detalle_target.id,
+            solicitud_id=solicitud_id,
+            estado=detalle_target.estado,
+            motivo_incompleto=detalle_target.motivo_incompleto,
+            resuelto=detalle_target.resuelto,
+            falta_repuesto=getattr(detalle_target, "falta_repuesto", False),
+            mecanico_resolvio_id=detalle_target.mecanico_resolvio_id,
+            mecanico_resolvio_nombre=mec_nom if is_resuelta else None,
+            mecanicos_resolvieron=mecanicos_resolvieron_dtos if is_resuelta else [],
+            comentario_repuesto=getattr(detalle_target, "comentario_repuesto", None),
+            fecha_resolucion=detalle_target.fecha_resolucion,
+            fecha_cambio_estado=detalle_target.fecha_cambio_estado,
+            fecha_registro=now,
+        )

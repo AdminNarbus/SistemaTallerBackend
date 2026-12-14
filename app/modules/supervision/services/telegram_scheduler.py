@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
+from app.core.pg_locks import LOCK_TELEGRAM_ALERTAS, try_advisory_xact_lock
 from app.modules.supervision.models import TelegramEnvio
 from app.modules.supervision.services.telegram_service import telegram_service
 from app.modules.taller.models.taller_solicitud import TallerSolicitud
@@ -61,7 +62,8 @@ class TelegramScheduler:
             try:
                 if settings.TELEGRAM_ENABLED:
                     async with AsyncSessionLocal() as db:
-                        await telegram_service.notificar(db)
+                        if await try_advisory_xact_lock(db, LOCK_TELEGRAM_ALERTAS):
+                            await telegram_service.notificar(db)
                 if settings.TELEGRAM_SOLICITUDES_ENABLED:
                     await despachar_solicitudes(notificar_programador=False)
                 async with AsyncSessionLocal() as db:

@@ -81,14 +81,14 @@ REP-1: catálogo de repuestos vacío y registro de cantidades informativas por f
 - La respuesta de pauta identifica al mecánico seleccionado; el supervisor/administrador del token figura como autor en la bitácora, junto con los revisores indicados en cada cambio.
 - Desmarcar (`estado=null`) no admite mecánico ni observación. Un revisor inválido rechaza íntegramente el lote; los POST de taller/formularios mantienen su contrato.
 - Selector frontend: `GET /api/v1/auth/mecanicos?q=&skip=0&limit=20`, etiqueta `nombre_completo`, valor `id`, total en `X-Total-Count`.
-- Guía actualizada: [Pauta preventiva](../GUIA_FRONTEND_PAUTA_PREVENTIVA.md). 32 pruebas locales aprobadas, sin migración ni despliegue.
+- Guía actualizada: [Pauta preventiva](../docs/frontend/GUIA_FRONTEND_PAUTA_PREVENTIVA.md). 32 pruebas locales aprobadas, sin migración ni despliegue.
 
 ## Gestión de pauta preventiva en supervisión (AV-0142)
 
 - Nuevos `GET/PATCH /api/v1/supervision/solicitudes/{id}/pauta`, exclusivos de SUPERVISOR y ADMIN: catálogo activo completo con puntos revisados/pendientes y actualización parcial atómica.
 - `estado=null` devuelve un punto a pendiente; `OK`, `DEFECTO` y `NO_APLICA` registran una respuesta. Actor del token, bitácora CHECKLIST, fecha de actualización y evento de tiempo real.
 - El GET de detalle de supervisión omite `pauta_respuestas` y devuelve `pauta_resumen: {revisadas, total}`, contado en SQL sobre ítems activos. Los contratos anteriores de taller/formularios se conservan.
-- Sin migración ni despliegue. Guía: [Pauta preventiva](../GUIA_FRONTEND_PAUTA_PREVENTIVA.md).
+- Sin migración ni despliegue. Guía: [Pauta preventiva](../docs/frontend/GUIA_FRONTEND_PAUTA_PREVENTIVA.md).
 
 ## Bus de prueba 1 reparado con autorización (AV-0141)
 
@@ -105,7 +105,7 @@ REP-1: catálogo de repuestos vacío y registro de cantidades informativas por f
 - Alta normal de bus: ID generado y vínculo transaccional de solicitudes antiguas del mismo número sin FK; creación de solicitud reutiliza su OT activa.
 - Origen del bus ficticio 1 confirmado en AV-0122: el script creó OT 35 sin catálogo. Reparación idempotente preparada con `TEST-BUS-1` e ID autogenerado; su ejecución fue rechazada por revisión automática y está pendiente de aprobación expresa para escribir en la base configurada.
 - 114 pruebas locales aprobadas. Sin despliegue ni modificaciones de datos en la base configurada.
-- Contrato vigente: [Bitácora y avances](../GUIA_FRONTEND_BITACORA_COMPLETA.md).
+- Contrato vigente: [Bitácora y avances](../docs/frontend/GUIA_FRONTEND_BITACORA_COMPLETA.md).
 
 ## Corrección de respuesta y selección al terminar avance (AV-0138)
 
@@ -113,7 +113,7 @@ REP-1: catálogo de repuestos vacío y registro de cantidades informativas por f
 - Selecciones con fallas sin asignación propia activa se rechazan íntegramente con 422; se preservan asignaciones, presencia, estado y bitácora.
 - El cierre parcial conserva la actividad en las fallas restantes; cerrar solo presencia mantiene la OT en reparación si quedan asignaciones de otros mecánicos.
 - 63 pruebas aprobadas, incluyendo 14 casos específicos de bitácora/avance. Sin cambios de esquema, datos históricos ni despliegue.
-- Detalle del contrato y limitaciones: [Bitácora completa](../GUIA_FRONTEND_BITACORA_COMPLETA.md).
+- Detalle del contrato y limitaciones: [Bitácora completa](../docs/frontend/GUIA_FRONTEND_BITACORA_COMPLETA.md).
 
 ## Verificación de avance pendiente y bitácora completa (AV-0137)
 
@@ -121,7 +121,7 @@ REP-1: catálogo de repuestos vacío y registro de cantidades informativas por f
 - La ficha completa expone todos los tipos de comentario; las observaciones de fallas y repuestos también aparecen en `comentarios`.
 - Caso OT 7 verificado mediante SELECT: una sola entrada global 575 contiene la nota reportada; ocho asignaciones comparten esa nota por pertenecer a cuatro fallas y dos mecánicos. La duplicación visual requiere revisar la composición del chat en el frontend.
 - Cuatro pruebas de integración aprobadas en SQLite en memoria. Sin cambios de lógica productiva, esquema ni datos históricos.
-- Contrato y diagnóstico: [Bitácora completa](../GUIA_FRONTEND_BITACORA_COMPLETA.md).
+- Contrato y diagnóstico: [Bitácora completa](../docs/frontend/GUIA_FRONTEND_BITACORA_COMPLETA.md).
 
 ## Solicitudes y aprobación como OT (AV-0135 - COMPLETADO)
 

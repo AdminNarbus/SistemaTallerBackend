@@ -20,6 +20,8 @@ DEFAULT_MAX_VIDEO_HEIGHT: Final[int] = 720
 DEFAULT_MAX_VIDEO_FPS: Final[Optional[int]] = None
 DEFAULT_MAX_VIDEO_DURATION_SECONDS: Final[Optional[int]] = None
 DEFAULT_SIGNED_URL_EXPIRATION_MINUTES: Final[int] = 60
+DEFAULT_DEV_SECRET_KEY: Final[str] = "narbus_secret_key_taller_2026_super_secure_jwt_token_change_in_prod"
+MIN_PRODUCTION_SECRET_KEY_LEN: Final[int] = 32
 
 
 class AppEnvironment(str, Enum):
@@ -127,7 +129,7 @@ class Settings(BaseSettings):
     CONTROL_MANTENCIONES_VENTANA_DIAS: int = 90
 
     # JWT Security Settings
-    SECRET_KEY: str = "narbus_secret_key_taller_2026_super_secure_jwt_token_change_in_prod"
+    SECRET_KEY: str = DEFAULT_DEV_SECRET_KEY
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: Optional[int] = DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES
     REFRESH_TOKEN_EXPIRE_MINUTES: int = DEFAULT_REFRESH_TOKEN_EXPIRE_MINUTES
@@ -252,8 +254,27 @@ class Settings(BaseSettings):
             return None
         if self.ENVIRONMENT in (AppEnvironment.DEV_LAN, AppEnvironment.DEV_LOCAL):
             return r"^(https?://.*|http://.*|capacitor://.*)$"
-        # En producción permite por defecto cualquier frontend alojado en Cloud Run o Firebase
-        return r"^(https://.*\.run\.app|https://.*\.web\.app|https://.*\.firebaseapp\.com)$"
+        # En producción se exigen orígenes explícitos (sin regex comodín por defecto).
+        return None
+
+    @model_validator(mode="after")
+    def validar_seguridad_produccion(self) -> "Settings":
+        if self.ENVIRONMENT != AppEnvironment.PRODUCTION:
+            return self
+        secret = (self.SECRET_KEY or "").strip()
+        if not secret or secret == DEFAULT_DEV_SECRET_KEY or len(secret) < MIN_PRODUCTION_SECRET_KEY_LEN:
+            raise ValueError(
+                "SECRET_KEY debe configurarse con un secreto único de al menos 32 caracteres en producción"
+            )
+        has_public_origin = any(
+            origin.strip() and "localhost" not in origin.lower() and "127.0.0.1" not in origin
+            for origin in self.effective_cors_origins
+        )
+        if not has_public_origin and not self.CORS_ORIGIN_REGEX:
+            raise ValueError(
+                "Producción requiere FRONTEND_URL, BACKEND_CORS_ORIGINS no local o CORS_ORIGIN_REGEX explícito"
+            )
+        return self
 
 
     @property

@@ -126,3 +126,46 @@ def test_logging_handlers_creation(tmp_path):
     assert file_handler.maxBytes == LOG_MAX_BYTES
     assert file_handler.backupCount == LOG_BACKUP_COUNT
     file_handler.close()
+
+
+def test_config_production_rejects_default_or_short_secret_key():
+    """Verifica que Settings en producción rechace SECRET_KEY por defecto o corta (AAA)."""
+    # Arrange & Act & Assert
+    with pytest.raises(ValueError, match="SECRET_KEY"):
+        Settings(
+            _env_file=None,
+            ENVIRONMENT=AppEnvironment.PRODUCTION,
+            FRONTEND_URL="https://taller.narbus.cl",
+        )
+
+    with pytest.raises(ValueError, match="SECRET_KEY"):
+        Settings(
+            _env_file=None,
+            ENVIRONMENT=AppEnvironment.PRODUCTION,
+            SECRET_KEY="corta",
+            FRONTEND_URL="https://taller.narbus.cl",
+        )
+
+
+def test_config_production_requires_explicit_cors_and_disables_wildcard_regex():
+    """Verifica que producción exija origen explícito y no habilite regex comodín por defecto (AAA)."""
+    # Arrange
+    secure_secret = "x" * 40
+
+    # Act & Assert - Sin origen no local falla
+    with pytest.raises(ValueError, match="FRONTEND_URL"):
+        Settings(
+            _env_file=None,
+            ENVIRONMENT=AppEnvironment.PRODUCTION,
+            SECRET_KEY=secure_secret,
+        )
+
+    # Act & Assert - Con FRONTEND_URL válido pasa y no genera regex comodín
+    prod_settings = Settings(
+        _env_file=None,
+        ENVIRONMENT=AppEnvironment.PRODUCTION,
+        SECRET_KEY=secure_secret,
+        FRONTEND_URL="https://taller.narbus.cl",
+    )
+    assert prod_settings.effective_cors_origin_regex is None
+    assert "https://taller.narbus.cl" in prod_settings.effective_cors_origins

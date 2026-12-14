@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import api_router
-from app.core.config import AppEnvironment, settings
+from app.core.config import AppEnvironment, StorageProviderType, settings
 from app.core.database import engine
 from app.core.db_metrics import begin_request_metrics, end_request_metrics
 from app.core.exceptions import (
@@ -125,6 +125,7 @@ async def lifespan(app: FastAPI):
             e,
             exc_info=True,
         )
+        raise
     
     if settings.ENVIRONMENT == AppEnvironment.PRODUCTION and settings.CONDUCTORES_SYNC_TIMER_ENABLED:
         from app.modules.auth.services.conductor_sync_timer import ejecutar_timer_conductores
@@ -251,10 +252,11 @@ async def log_requests_timing_middleware(request, call_next):
 app.add_exception_handler(NarbusException, narbus_exception_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, generic_exception_handler)
 app.add_exception_handler(IntegrityError, integrity_exception_handler)
+app.add_exception_handler(Exception, generic_exception_handler)
 
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+if settings.ENVIRONMENT != AppEnvironment.PRODUCTION and settings.STORAGE_PROVIDER == StorageProviderType.LOCAL:
+    app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 app.include_router(api_router, prefix=settings.API_V1_STR)
 app.include_router(realtime_router, prefix=settings.API_V1_STR)
 

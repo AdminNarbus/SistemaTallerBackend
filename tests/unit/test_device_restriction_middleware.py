@@ -138,6 +138,16 @@ async def test_middleware_bypass_with_app_client_secret(app_with_restriction, mo
         assert res.status_code == 200
         assert res.text == "success"
 
+        # Act - Clave secreta inválida con origen no autorizado es rechazada
+        res_bad = await client.get(
+            "/api/v1/test-endpoint",
+            headers={
+                "Origin": "https://origen-externo.com",
+                "X-App-Client-Key": "wrong-secret-key",
+            },
+        )
+        assert res_bad.status_code == 403
+
 
 @pytest.mark.asyncio
 async def test_middleware_excluded_paths(app_with_restriction, monkeypatch):

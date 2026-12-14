@@ -1,3 +1,4 @@
+import hmac
 import logging
 import re
 from typing import Set
@@ -60,7 +61,11 @@ class DeviceRestrictionMiddleware(BaseHTTPMiddleware):
 
         # 3. Bypass si se provee la clave secreta de cliente autorizada (X-App-Client-Key)
         client_key = request.headers.get("x-app-client-key")
-        if settings.APP_CLIENT_SECRET and client_key == settings.APP_CLIENT_SECRET:
+        if (
+            settings.APP_CLIENT_SECRET
+            and client_key is not None
+            and hmac.compare_digest(client_key.encode("utf-8"), settings.APP_CLIENT_SECRET.encode("utf-8"))
+        ):
             return await call_next(request)
 
         # 4. Verificación de Origen Web (si ENFORCE_ORIGIN_CHECK está habilitado)

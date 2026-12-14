@@ -8,73 +8,65 @@ Uso:
     python scripts/neon_keepalive.py
 """
 import asyncio
-import os
+import logging
 import sys
 import time
-from datetime import datetime
-from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import create_async_engine
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
-# Cargar variables de entorno desde .env en la raíz del proyecto
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+from app.core.config import settings
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    print("[ERROR] DATABASE_URL no encontrada en el archivo .env")
-    sys.exit(1)
-
-# Asegurar driver asyncpg para SQLAlchemy asíncrono
-if DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+logger = logging.getLogger(__name__)
 
 INTERVAL_SECONDS = 180  # 3 minutos
 
 
-async def run_keepalive():
-    print("=" * 70)
-    print("  NARBUS TALLER - KEEPALIVE STANDALONE PARA NEON POSTGRESQL")
-    print(f"  Intervalo de pulso: {INTERVAL_SECONDS} segundos (3 minutos)")
-    print(f"  Objetivo: Prevenir cold-start de 3s por suspensión de cómputo")
-    print("  Presiona CTRL+C para detener el servicio.")
-    if not DATABASE_URL:
-        raise RuntimeError("DATABASE_URL no está configurada")
+async def run_keepalive() -> None:
+    logger.info("NARBUS TALLER - KEEPALIVE STANDALONE PARA NEON POSTGRESQL")
+    logger.info("Intervalo de pulso: %d segundos (3 minutos)", INTERVAL_SECONDS)
+    logger.info("Objetivo: Prevenir cold-start de 3s por suspensión de cómputo")
+
+    database_url = settings.async_database_url
+    if not database_url:
+        raise RuntimeError("DATABASE_URL no está configurada en .env")
 
     engine = create_async_engine(
-        DATABASE_URL,
+        database_url,
         pool_pre_ping=False,
         pool_recycle=300,
     )
 
     try:
-        # Pulso inicial inmediato
         t0 = time.perf_counter()
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         rtt_ms = (time.perf_counter() - t0) * 1000
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        print(f"[{now_str}] [INICIO] Conexión establecida | RTT inicial={rtt_ms:.1f} ms")
+        logger.info("[INICIO] Conexión establecida | RTT inicial=%.1f ms", rtt_ms)
 
-        # Bucle periódico
         while True:
             await asyncio.sleep(INTERVAL_SECONDS)
             t0 = time.perf_counter()
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
             rtt_ms = (time.perf_counter() - t0) * 1000
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            print(f"[{now_str}] [PULSO] Neon activo (24/7 caliente) | RTT={rtt_ms:.1f} ms")
+            logger.info("[PULSO] Neon activo (24/7 caliente) | RTT=%.1f ms", rtt_ms)
 
     except asyncio.CancelledError:
-        print("\n[INFO] Deteniendo bucle de keepalive...")
+        logger.info("Deteniendo bucle de keepalive...")
     except KeyboardInterrupt:
-        print("\n[INFO] Detenido por el usuario.")
+        logger.info("Detenido por el usuario.")
     except Exception as exc:
-        print(f"\n[ERROR] Fallo en conexión a Neon: {exc}")
+        logger.error("Fallo en conexión a Neon: %s", exc)
     finally:
         await engine.dispose()
-        print("[INFO] Motor desconectado.")
+        logger.info("Motor desconectado.")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,11 @@
 """Lecturas en Neon; migraciones y pruebas exclusivamente en una copia localhost.
 
-NEON_DATABASE_URL puede suministrarse por entorno. El fallback lee la constante
-del script legado mediante AST, sin ejecutar su código de mantenimiento.
+NEON_DATABASE_URL se lee desde .env (vía settings) o variables de entorno,
+mientras que DATABASE_URL / POSTGRES_* apuntan al servidor PostgreSQL local de pruebas.
 La copia local se conserva incluso cuando una prueba falla.
 """
-import ast
 import json
 import logging
-import os
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -25,14 +23,11 @@ logger = logging.getLogger(__name__)
 
 
 def source_url():
-    raw = os.getenv('NEON_DATABASE_URL')
+    raw = settings.NEON_DATABASE_URL
     if not raw:
-        module = ast.parse(Path('scripts/eliminar_ot_especifica_neon.py').read_text(encoding='utf-8'))
-        raw = next(ast.literal_eval(node.value) for node in module.body
-                   if isinstance(node, ast.Assign) and any(
-                       isinstance(target, ast.Name) and target.id == 'NEON_URL' for target in node.targets))
+        raise RuntimeError('Configura NEON_DATABASE_URL en .env')
     url = make_url(raw).set(drivername='postgresql+psycopg2', query={'sslmode': 'require'})
-    if url.database != 'taller' or not url.host.endswith('.neon.tech'):
+    if url.database != 'taller' or not url.host or not url.host.endswith('.neon.tech'):
         raise RuntimeError('El origen debe ser taller en Neon')
     return url
 

@@ -17,21 +17,13 @@ Busca cada conductor por RUT: aplica el estado `activo` recibido a `is_active`
 y sincroniza sus datos y credenciales. Conserva IDs, teléfonos e historial.
 El modo opcional `--solo-nuevos` conserva el comportamiento anterior de solo altas.
 
-Preferentemente configurar `NEON_DATABASE_URL` en el entorno; admite únicamente
-la base `taller` en un host `*.neon.tech` y fuerza TLS. No incluye credenciales
+Configurar `NEON_DATABASE_URL` (o `DATABASE_URL` apuntando a Neon) en `.env`; admite
+únicamente la base `taller` en un host `*.neon.tech` y fuerza TLS. No incluye credenciales
 en su código ni en el informe. Revisión sin cambios por defecto:
 
 ```powershell
 .\venv\Scripts\python.exe -m scripts.incorporar_conductores_neon
 .\venv\Scripts\python.exe -m scripts.incorporar_conductores_neon --aplicar
-```
-
-En este workspace también se puede reutilizar la conexión de mantenimiento
-existente, leyendo únicamente el literal mediante AST (sin ejecutar ese script):
-
-```powershell
-.\venv\Scripts\python.exe -m scripts.incorporar_conductores_neon --conexion-desde scripts/sanear_estadias_duplicadas.py
-.\venv\Scripts\python.exe -m scripts.incorporar_conductores_neon --conexion-desde scripts/sanear_estadias_duplicadas.py --aplicar
 ```
 
 El informe por defecto se guarda en `.tmp/informe_sincronizacion_conductores_neon.json`;

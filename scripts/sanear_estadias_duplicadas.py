@@ -4,15 +4,31 @@ Elimina estadías abiertas duplicadas espurias conservando únicamente la primer
 legítima abierta por solicitud y corrigiendo el numero_visita correlativo.
 """
 import asyncio
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+import logging
+import sys
+from pathlib import Path
+from typing import Optional
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.core.config import settings
 
-async def sanear_estadias_duplicadas(target_url: str):
-    print(f"Iniciando saneamiento en: {target_url.split('@')[-1] if '@' in target_url else target_url}")
-    engine = create_async_engine(target_url)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger(__name__)
+
+
+async def sanear_estadias_duplicadas(target_url: Optional[str] = None) -> None:
+    resolved_url = target_url or settings.async_database_url
+    host_info = resolved_url.split("@")[-1] if "@" in resolved_url else resolved_url
+    logger.info("Iniciando saneamiento en: %s", host_info)
+    engine = create_async_engine(resolved_url)
     sessionmaker = async_sessionmaker(bind=engine, class_=AsyncSession)
-    
+
     async with sessionmaker() as session:
         # 1. Encontrar solicitudes con más de 1 estadía abierta (fecha_salida IS NULL)
         stmt_find = text("""
@@ -24,7 +40,7 @@ async def sanear_estadias_duplicadas(target_url: str):
         """)
         res = await session.execute(stmt_find)
         rows = res.fetchall()
-        print(f"Solicitudes afectadas encontradas: {len(rows)}")
+        logger.info("Solicitudes afectadas encontradas: %d", len(rows))
 
         for r in rows:
             solicitud_id = r.solicitud_id
@@ -32,8 +48,13 @@ async def sanear_estadias_duplicadas(target_url: str):
             # El primero es el legítimo
             id_mantener = estadia_ids[0]
             ids_eliminar = estadia_ids[1:]
-            print(f"OT #{solicitud_id}: Mantener estadía ID {id_mantener}, eliminando duplicados espurios IDs {ids_eliminar}")
-            
+            logger.info(
+                "OT #%s: Mantener estadía ID %s, eliminando duplicados espurios IDs %s",
+                solicitud_id,
+                id_mantener,
+                ids_eliminar,
+            )
+
             await session.execute(
                 text("DELETE FROM taller_solicitud_estadias WHERE id = ANY(:del_ids);"),
                 {"del_ids": ids_eliminar}
@@ -57,9 +78,9 @@ async def sanear_estadias_duplicadas(target_url: str):
                 )
 
         await session.commit()
-        print("Saneamiento completado con éxito.")
+        logger.info("Saneamiento completado con éxito.")
     await engine.dispose()
 
+
 if __name__ == "__main__":
-    neon_url = "postgresql+asyncpg://neondb_owner:npg_2tLr1bFnPmWl@ep-misty-hill-ajku6flk-pooler.c-3.us-east-2.aws.neon.tech/taller?ssl=require"
-    asyncio.run(sanear_estadias_duplicadas(neon_url))
+    asyncio.run(sanear_estadias_duplicadas())

@@ -1,14 +1,12 @@
 """Sincronización de conductores en Neon. Revisión por defecto; --aplicar confirma.
 
 Ejecutar desde la raíz: python -m scripts.incorporar_conductores_neon --help
-La conexión se toma de NEON_DATABASE_URL o de --conexion-desde (AST, sin ejecutar).
+La conexión se toma desde .env (NEON_DATABASE_URL o DATABASE_URL) vía settings.
 """
 import argparse
-import ast
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.config import settings
 from app.core.exceptions import BusinessRuleException
 from app.modules.auth.dtos.conductor_sync_dto import ConductorExternoDTO
 from app.modules.auth.services.conductor_source import obtener_payload_conductores, preparar_conductores
@@ -28,31 +27,13 @@ CONNECTION_TIMEOUT_SECONDS = 20
 class OpcionesCarga(BaseModel):
     aplicar: bool = False
     solo_nuevos: bool = False
-    conexion_desde: Path | None = None
     informe: Path = Field(default=Path(".tmp/informe_sincronizacion_conductores_neon.json"))
 
 
-def leer_conexion_legada(path: Path) -> str:
-    """Lee únicamente constantes PostgreSQL, sin importar ni ejecutar el script legado."""
-    arbol = ast.parse(path.read_text(encoding="utf-8-sig"))
-    conexiones = set()
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str):
-            if nodo.value.startswith(("postgresql://", "postgresql+asyncpg://")):
-                url = make_url(nodo.value)
-                if url.host and url.host.endswith(".neon.tech") and url.database == "taller":
-                    conexiones.add(nodo.value)
-    if len(conexiones) != 1:
-        raise BusinessRuleException("El archivo debe contener una única conexión a taller en Neon.")
-    return conexiones.pop()
-
-
-def resolver_conexion(opciones: OpcionesCarga) -> URL:
-    raw = os.getenv("NEON_DATABASE_URL")
-    if not raw and opciones.conexion_desde:
-        raw = leer_conexion_legada(opciones.conexion_desde)
+def resolver_conexion(_opciones: OpcionesCarga | None = None) -> URL:
+    raw = settings.NEON_DATABASE_URL or settings.DATABASE_URL
     if not raw:
-        raise BusinessRuleException("Configura NEON_DATABASE_URL o indica --conexion-desde ARCHIVO.")
+        raise BusinessRuleException("Configura NEON_DATABASE_URL o DATABASE_URL en .env.")
     url = make_url(raw)
     if not url.host or not url.host.endswith(".neon.tech") or url.database != "taller":
         raise BusinessRuleException("La carga permite únicamente la base taller en Neon.")
@@ -107,7 +88,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--aplicar", action="store_true", help="Confirma altas y actualización de existentes en una transacción.")
     parser.add_argument("--solo-nuevos", action="store_true", help="Limita opcionalmente la carga a cuentas inexistentes.")
-    parser.add_argument("--conexion-desde", type=Path, help="Script legado con URL de Neon; se lee sin ejecutarlo.")
     parser.add_argument("--informe", type=Path, default=OpcionesCarga().informe)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")

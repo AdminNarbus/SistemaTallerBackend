@@ -3,11 +3,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core.config import settings
 from app.core.exceptions import BusinessRuleException
 from app.modules.auth.models.usuario import Usuario
 from app.modules.auth.services import conductor_sync_service as service
 from app.modules.auth.services.conductor_source import validar_conductores
 from scripts.incorporar_conductores_neon import OpcionesCarga, preparar_carga, resolver_conexion
+from scripts.validar_copia_neon import source_url
 
 
 def test_admite_apellido_nulo_y_omite_solo_rut_invalido_inactivo():
@@ -42,27 +44,37 @@ def test_rut_duplicado_usa_ultimo_registro_incluso_si_desactiva():
 
 
 def test_conexion_requiere_destino_explicito(monkeypatch):
-    monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
+    monkeypatch.setattr(settings, "NEON_DATABASE_URL", None)
+    monkeypatch.setattr(settings, "DATABASE_URL", None)
     with pytest.raises(BusinessRuleException):
         resolver_conexion(OpcionesCarga())
 
 
 @pytest.mark.parametrize("raw", ["postgresql://user:pass@localhost/taller", "postgresql://user:pass@ep-test.neon.tech/otra"])
 def test_rechaza_destino_ajeno(monkeypatch, raw):
-    monkeypatch.setenv("NEON_DATABASE_URL", raw)
+    monkeypatch.setattr(settings, "NEON_DATABASE_URL", raw)
     with pytest.raises(BusinessRuleException):
         resolver_conexion(OpcionesCarga())
 
 
-def test_ssl_obligatorio_y_no_ejecuta_archivo_legado(tmp_path, monkeypatch):
-    monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
-    archivo = tmp_path / "legado.py"
-    archivo.write_text("raise RuntimeError('NO EJECUTAR')\nURL='postgresql://user:pass@ep-test.neon.tech/taller?sslmode=require&channel_binding=require'", encoding="utf-8")
+def test_ssl_obligatorio_desde_settings_env(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "NEON_DATABASE_URL",
+        "postgresql://user:pass@ep-test.neon.tech/taller?sslmode=require&channel_binding=require",
+    )
 
-    url = resolver_conexion(OpcionesCarga(conexion_desde=archivo))
+    url = resolver_conexion(OpcionesCarga())
 
     assert url.drivername == "postgresql+asyncpg"
     assert dict(url.query) == {"ssl": "require"}
+
+
+def test_validar_copia_neon_requiere_configuracion_env(monkeypatch):
+    monkeypatch.setattr(settings, "NEON_DATABASE_URL", None)
+
+    with pytest.raises(RuntimeError):
+        source_url()
 
 
 @pytest.fixture

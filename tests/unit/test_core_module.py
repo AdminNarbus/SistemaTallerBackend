@@ -98,6 +98,20 @@ def test_config_storage_provider_enum_and_cors_validation():
     assert len(settings_obj.BACKEND_CORS_ORIGINS) > 0
 
 
+def test_config_database_url_requires_env_without_hardcoded_defaults(monkeypatch):
+    """Verifica que Settings no posea fallbacks hardcodeados de BD si .env no los provee (AAA)."""
+    # Arrange
+    for key in ("DATABASE_URL", "POSTGRES_SERVER", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+        monkeypatch.delenv(key, raising=False)
+    empty_settings = Settings(_env_file=None)
+
+    # Act & Assert
+    with pytest.raises(RuntimeError):
+        _ = empty_settings.sync_database_url
+    with pytest.raises(RuntimeError):
+        _ = empty_settings.async_database_url
+
+
 def test_logging_handlers_creation(tmp_path):
     """Verifica la construcción correcta de los handlers de consola y archivo rotatorio (AAA)."""
     # Arrange

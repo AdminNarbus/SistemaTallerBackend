@@ -2,10 +2,14 @@ import json
 import os
 import re
 from enum import Enum
+from pathlib import Path
 from typing import Final, List, Literal, Optional, Union
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT_DIR: Final[Path] = Path(__file__).resolve().parents[2]
+DEFAULT_ENV_FILE: Final[Path] = PROJECT_ROOT_DIR / ".env"
 
 DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES: Final[int] = 30
 DEFAULT_REFRESH_TOKEN_EXPIRE_MINUTES: Final[int] = 60 * 24 * 30
@@ -128,14 +132,15 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: Optional[int] = DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES
     REFRESH_TOKEN_EXPIRE_MINUTES: int = DEFAULT_REFRESH_TOKEN_EXPIRE_MINUTES
 
-    # PostgreSQL Database Settings
-    POSTGRES_SERVER: str = "localhost"
-    POSTGRES_PORT: int = 5432
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "postgres"
-    POSTGRES_DB: str = "taller_narbus"
+    # PostgreSQL Database Settings (leídas exclusivamente desde .env)
+    POSTGRES_SERVER: Optional[str] = None
+    POSTGRES_PORT: Optional[int] = None
+    POSTGRES_USER: Optional[str] = None
+    POSTGRES_PASSWORD: Optional[str] = None
+    POSTGRES_DB: Optional[str] = None
 
     DATABASE_URL: Optional[str] = None
+    NEON_DATABASE_URL: Optional[str] = None
 
     # Storage / Cloud Storage Settings (Bucket Privado con Signed URLs o Local)
     STORAGE_PROVIDER: Union[StorageProviderType, str] = StorageProviderType.LOCAL  # "local" o "gcs"
@@ -272,6 +277,23 @@ class Settings(BaseSettings):
         bucket = self.GCS_BUCKET_NAME or "narbus-taller-media"
         return f"https://storage.googleapis.com/{bucket}"
 
+    def _build_postgres_url_from_components(self, scheme: str) -> str:
+        if not all((
+            self.POSTGRES_SERVER,
+            self.POSTGRES_PORT is not None,
+            self.POSTGRES_USER,
+            self.POSTGRES_PASSWORD is not None,
+            self.POSTGRES_DB,
+        )):
+            raise RuntimeError(
+                "Configuración de base de datos ausente en .env: define DATABASE_URL "
+                "o las variables POSTGRES_SERVER, POSTGRES_PORT, POSTGRES_USER, POSTGRES_PASSWORD y POSTGRES_DB."
+            )
+        return (
+            f"{scheme}://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
     @property
     def sync_database_url(self) -> str:
         if self.DATABASE_URL:
@@ -281,7 +303,7 @@ class Settings(BaseSettings):
             if "ssl=require" in url and "sslmode=require" not in url:
                 url = url.replace("ssl=require", "sslmode=require")
             return url
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return self._build_postgres_url_from_components("postgresql")
 
     @property
     def async_database_url(self) -> str:
@@ -295,10 +317,10 @@ class Settings(BaseSettings):
             for cb in ["&channel_binding=require", "?channel_binding=require&", "?channel_binding=require"]:
                 url = url.replace(cb, "?" if cb.startswith("?") and cb.endswith("&") else "")
             return url
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return self._build_postgres_url_from_components("postgresql+asyncpg")
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=DEFAULT_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",

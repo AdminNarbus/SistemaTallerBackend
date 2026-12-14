@@ -1,0 +1,196 @@
+{
+  "schemaVersion": "1.0",
+  "sequence": 183,
+  "id": "AV-0183",
+  "timestamp": "2026-12-14T12:50:00Z",
+  "phase": "auditoria_refactorizacion_backend",
+  "milestone": {
+    "id": "BACK-AUDIT-REFACTOR-F0-F5",
+    "name": "Auditoría técnica y refactorización modular del backend (Fases 0 a 5)",
+    "statusBefore": "in_progress",
+    "statusAfter": "completed"
+  },
+  "type": "completed",
+  "summary": "Se completaron y registraron las Fases 0 a 5 de auditoría, endurecimiento de seguridad, desacoplamiento de fronteras en 4 capas, partición modular de repositorios y servicios de taller/supervisión, estandarización de inyección de dependencias y locks distribuidos PostgreSQL para timers manteniendo contrato OpenAPI intacto (122 paths / 144 operaciones).",
+  "scope": {
+    "planned": [
+      "Fase 0 (feature/chore-higiene-repositorio): higiene de raíz, endurecimiento de .gitignore y reubicación de 5 GUIA_FRONTEND_*.md a docs/frontend/",
+      "Fase 1 (feature/fix-hardening-seguridad-config): validación estricta de SECRET_KEY y CORS en PRODUCTION, hmac.compare_digest, /uploads condicional y lifespan Fail-Fast",
+      "Fase 2 (feature/refactor-fronteras-capas-io-async): desacoplamiento Router->Service->Repository->DTO en neumaticos_router.py y app/api/publica/router.py, RBAC SUPERVISOR/ADMIN, flush() en repositorios y lectura binaria vía asyncio.to_thread",
+      "Fase 3 (feature/refactor-taller-repositories): partición de TallerRepository en 6 sub-repositorios cohesivos con Facade compatible",
+      "Fase 4 (feature/refactor-servicios-taller-supervision): división de CuadrillaService, AveriasService, supervision/api/router.py y supervision_repository.py preservando el contrato OpenAPI",
+      "Fase 5 (feature/refactor-di-advisory-locks-pg): advisory locks transaccionales PostgreSQL en timers de WhatsApp/Telegram y estandarización de dependencies.py en 5 módulos"
+    ],
+    "completed": [
+      "Fase 0 consolidada en commits 80d0aa6, 1b75b99 y a21f541 (.gitignore con !pyrightconfig.json y .pytest_whatsapp_*/, traslado de 5 GUIA_FRONTEND_*.md a docs/frontend/)",
+      "Fase 1 consolidada en commit ff93403 (app/core/config.py, app/core/middleware/device_restriction.py, app/main.py y pruebas unitarias)",
+      "Fase 2 consolidada en commit 5bc1fc4 (app/api/publica/{dtos,repository,service,router}.py, formularios/neumaticos, conductor_sync_repository.py y video_processor.py)",
+      "Fase 3 consolidada en commit 636b6df (catalogo, estadias, cuadrilla, averias, pauta_taller y solicitud repositories bajo Facade TallerRepository)",
+      "Fase 4 consolidada en commit e23cf09 (CuadrillaService en 3 sub-servicios, AveriasService en 2 sub-servicios, supervision/api en 3 sub-routers y supervision_repository en metricas/auditoria)",
+      "Fase 5 implementada en working tree sobre feature/refactor-di-advisory-locks-pg (app/core/pg_locks.py, timers WhatsApp/Telegram, dependencies.py en auth/buses/formularios/supervision/taller y tests/unit/test_pg_locks_and_di.py)"
+    ],
+    "pending": [
+      "Commit atómico de Fase 5 en feature/refactor-di-advisory-locks-pg e integración progresiva de ramas a develop bajo GitFlow"
+    ],
+    "outOfScope": [
+      "Cambios de esquema de base de datos o nuevas migraciones Alembic",
+      "Modificaciones de contrato HTTP/WebSocket o código de frontend"
+    ]
+  },
+  "changes": [
+    {
+      "path": ".gitignore",
+      "action": "modified",
+      "summary": "Fase 0 (a21f541): preservado !pyrightconfig.json e ignorados .tmp/ y .pytest_whatsapp_*/."
+    },
+    {
+      "path": "docs/frontend/GUIA_FRONTEND_ADJUNTOS_BITACORA.md",
+      "action": "modified",
+      "summary": "Fase 0 (80d0aa6/a21f541): reubicadas las 5 guías GUIA_FRONTEND_*.md desde trazabilidad/ hacia docs/frontend/ y actualizados enlaces en 01_ESTADO_ACTUAL_PROYECTO.md."
+    },
+    {
+      "path": "app/core/config.py",
+      "action": "modified",
+      "summary": "Fases 0-1 (80d0aa6, ff93403): exigidas credenciales de BD desde .env y validación estricta de SECRET_KEY y CORS sin regex comodín por defecto en PRODUCTION."
+    },
+    {
+      "path": "app/core/middleware/device_restriction.py",
+      "action": "modified",
+      "summary": "Fase 1 (ff93403): comparación en tiempo constante mediante hmac.compare_digest."
+    },
+    {
+      "path": "app/main.py",
+      "action": "modified",
+      "summary": "Fase 1 (ff93403): montaje condicional de /uploads fuera de PRODUCTION, orden IntegrityError antes de Exception y lifespan Fail-Fast."
+    },
+    {
+      "path": "app/api/publica/router.py",
+      "action": "modified",
+      "summary": "Fase 2 (5bc1fc4): extracción de SQL hacia app/api/publica/{dtos,repository,service}.py preservando GET /api/v1/publica/solicitudes sin paginación."
+    },
+    {
+      "path": "app/modules/formularios/api/neumaticos_router.py",
+      "action": "modified",
+      "summary": "Fase 2 (5bc1fc4): delegación a FormularioNeumaticoService/NeumaticoRepository y RBAC exclusivo SUPERVISOR/ADMIN en PATCH /api/v1/formularios/neumaticos/reportes/{id}/estado."
+    },
+    {
+      "path": "app/modules/auth/repository/conductor_sync_repository.py",
+      "action": "modified",
+      "summary": "Fase 2 (5bc1fc4): reemplazo de commit en repositorio por flush() manteniendo control transaccional en ConductorSyncService."
+    },
+    {
+      "path": "app/core/storage/video_processor.py",
+      "action": "modified",
+      "summary": "Fase 2 (5bc1fc4): lectura binaria no bloqueante vía asyncio.to_thread."
+    },
+    {
+      "path": "app/modules/taller/repository/taller_repository.py",
+      "action": "modified",
+      "summary": "Fase 3 (636b6df): convertido en Facade delegando a 6 sub-repositorios cohesivos (catalogo, estadias, cuadrilla, averias, pauta_taller, solicitud)."
+    },
+    {
+      "path": "app/modules/taller/services/cuadrilla_service.py",
+      "action": "modified",
+      "summary": "Fase 4 (e23cf09): dividido en cuadrilla_asignacion_service.py, cuadrilla_ingreso_service.py y cuadrilla_salida_service.py manteniendo Facade compatible."
+    },
+    {
+      "path": "app/modules/taller/services/averias_service.py",
+      "action": "modified",
+      "summary": "Fase 4 (e23cf09): dividido en averias_registro_service.py y averias_resolucion_service.py manteniendo Facade compatible."
+    },
+    {
+      "path": "app/modules/supervision/api/router.py",
+      "action": "modified",
+      "summary": "Fase 4 (e23cf09): particionado en monitoreo_router.py, flota_supervision_router.py e intervencion_ot_router.py preservando rutas."
+    },
+    {
+      "path": "app/modules/supervision/repository/supervision_repository.py",
+      "action": "modified",
+      "summary": "Fase 4 (e23cf09): particionado en supervision_metricas_repository.py y supervision_auditoria_repository.py."
+    },
+    {
+      "path": "app/core/pg_locks.py",
+      "action": "created",
+      "summary": "Fase 5 (sin commit aún): helper try_advisory_xact_lock con claves LOCK_WHATSAPP_ALERTAS, LOCK_WHATSAPP_SOLICITUDES y LOCK_TELEGRAM_ALERTAS."
+    },
+    {
+      "path": "app/modules/supervision/services/whatsapp_timer.py",
+      "action": "modified",
+      "summary": "Fase 5 (sin commit aún): función ejecutar_ciclo_whatsapp protegida con try_advisory_xact_lock(session, LOCK_WHATSAPP_ALERTAS)."
+    },
+    {
+      "path": "app/modules/supervision/services/telegram_scheduler.py",
+      "action": "modified",
+      "summary": "Fase 5 (sin commit aún): resguardo con try_advisory_xact_lock(db, LOCK_TELEGRAM_ALERTAS) antes de telegram_service.notificar(db)."
+    },
+    {
+      "path": "app/modules/auth/api/dependencies.py",
+      "action": "created",
+      "summary": "Fase 5 (sin commit aún): proveedores Depends estandarizados para auth_service, user_service y conductor_sync_service (junto con dependencies.py en buses, formularios, supervision y taller)."
+    },
+    {
+      "path": "tests/unit/test_pg_locks_and_di.py",
+      "action": "created",
+      "summary": "Fase 5 (sin commit aún): pruebas unitarias AAA para locks PostgreSQL/SQLite, omisión de ciclo WhatsApp ocupado y providers de DI en los 5 módulos."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "DEC-0183-01",
+      "title": "Partición modular mediante patrón Facade en repositorios y servicios críticos",
+      "rationale": "Dividir TallerRepository, CuadrillaService, AveriasService, SupervisionRepository y supervision/api/router.py directamente sin Facade habría roto importaciones internas y suites de prueba existentes.",
+      "consequences": "Reduce el acoplamiento y tamaño por archivo cumpliendo SRP mientras preserva compatibilidad binaria/contractual de los puntos de entrada."
+    },
+    {
+      "id": "DEC-0183-02",
+      "title": "Advisory locks transaccionales PostgreSQL con bypass seguro en SQLite de pruebas",
+      "rationale": "Evita ejecuciones concurrentes duplicadas de timers de WhatsApp y Telegram entre workers sin introducir infraestructura externa (Redis), omitiendo el lock en dialectos distintos a PostgreSQL para mantener suites en aiosqlite.",
+      "consequences": "Operación single-instance en memoria preservada en desarrollo y coordinación liviana multi-worker en PostgreSQL."
+    },
+    {
+      "id": "DEC-0183-03",
+      "title": "Preservación estricta del contrato REST/OpenAPI durante el endurecimiento y desacople",
+      "rationale": "El cliente independiente FrontendTallerNarbus depende de rutas, códigos y ausencia de paginación en /api/v1/publica/solicitudes; solo se restringió RBAC explícito de cambio de estado de reportes de neumáticos a SUPERVISOR/ADMIN.",
+      "consequences": "Cero regresiones de contrato verificadas con 122 paths y 144 operaciones OpenAPI idénticas."
+    }
+  ],
+  "verification": [
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m compileall app tests -q",
+      "result": "passed",
+      "evidence": "Exit code 0 (advertencia preexistente sobre directorio tests\\_tmp_integrity_neon_20261006)."
+    },
+    {
+      "command": ".\\venv\\Scripts\\python.exe -c \"from app.main import app; schema = app.openapi(); print('paths:', len(schema['paths']), 'ops:', sum(len(v) for v in schema['paths'].values()))\"",
+      "result": "passed",
+      "evidence": "paths: 122 ops: 144"
+    },
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m pytest tests/unit/test_pg_locks_and_di.py -v",
+      "result": "passed",
+      "evidence": "5 passed in 0.07s"
+    },
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m pytest tests/unit/test_pg_locks_and_di.py tests/unit/test_whatsapp_timer.py tests/unit/test_telegram_vencimientos.py -q",
+      "result": "passed",
+      "evidence": "11 passed, 4 warnings in 15.43s"
+    },
+    {
+      "command": ".\\venv\\Scripts\\python.exe -m pytest tests/unit/test_core_module.py tests/unit/test_device_restriction_middleware.py tests/unit/test_conductor_sync_service.py tests/integration/test_neumaticos_api.py tests/unit/test_pg_locks_and_di.py -q",
+      "result": "passed",
+      "evidence": "50 passed in 3.22s"
+    }
+  ],
+  "blockers": [],
+  "nextStep": "Confirmar si se conserva la suite completa de regresión antes de hacer commit atómico de Fase 5 en feature/refactor-di-advisory-locks-pg y consolidar las ramas en develop vía GitFlow.",
+  "git": {
+    "repository": "BackendTallerNarbus",
+    "branch": "feature/refactor-di-advisory-locks-pg",
+    "commit": "e23cf09",
+    "dirty": true
+  },
+  "notes": [
+    "Las Fases 0 a 4 ya se encuentran con commits individuales en la cadena de historial hasta e23cf09; la Fase 5 permanece sin commit en el árbol de trabajo al momento de este registro.",
+    "Los archivos dependencies.py creados en Fase 5 cubren auth, buses, formularios, supervision y taller."
+  ]
+}

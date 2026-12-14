@@ -10,7 +10,6 @@ from app.core.realtime.events import RealtimeEvent, publish_event_soon
 from app.modules.taller.dtos.repuesto_dto import RepuestoUtilizadoDTO
 from app.modules.taller.models.repuesto import Repuesto
 from app.modules.taller.models.taller_repuesto_utilizado import TallerRepuestoUtilizado
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_ubicacion import OperacionResultado
 from app.modules.taller.repository.repuesto_repository import repuesto_repository
@@ -33,24 +32,24 @@ class RepuestoService:
                 datos[campo] = datos[campo].strip()
         if datos.get("is_active", True) is None:
             raise BusinessRuleException("is_active no puede ser nulo")
-        articulo = await db.get(Repuesto, repuesto_id) if repuesto_id is not None else Repuesto()
+        articulo = await repuesto_repository.get_catalogo_by_id(db, repuesto_id) if repuesto_id is not None else Repuesto()
         if articulo is None:
             raise NotFoundException("Repuesto no encontrado")
         for campo, valor in datos.items():
             setattr(articulo, campo, valor)
-        db.add(articulo)
+        repuesto_repository.add_catalogo(db, articulo)
         try:
             await db.commit()
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException("El código del repuesto ya existe") from exc
-        await db.refresh(articulo)
+        await repuesto_repository.refresh_catalogo(db, articulo)
         return articulo
 
     async def _contexto(self, db, solicitud_id, detalle_id=None, bloquear=False):
         if bloquear:
             await taller_repository.lock_solicitud_estado(db, solicitud_id)
-        ot = await db.get(TallerSolicitud, solicitud_id)
+        ot = await repuesto_repository.get_solicitud_by_id(db, solicitud_id)
         if not ot:
             raise NotFoundException("OT no encontrada")
         detalle = None
@@ -92,7 +91,7 @@ class RepuestoService:
 
     async def _replay(self, db, dto, actor, detalle_id, accion, extra):
         huella = hashlib.sha256(json.dumps({"dto": dto.model_dump(mode="json"), "extra": extra}, sort_keys=True).encode()).hexdigest()
-        previo = await db.get(OperacionResultado, str(dto.operacion_id))
+        previo = await repuesto_repository.get_operacion_resultado(db, str(dto.operacion_id))
         if previo:
             if (previo.actor_id, previo.detalle_id, previo.accion, previo.huella) != (actor.id, detalle_id, accion, huella):
                 raise ConflictException("operacion_id ya fue usado con otro contenido")
@@ -104,9 +103,9 @@ class RepuestoService:
         try:
             await db.flush()
             salida = self._salida(registro, ot)
-            db.add(OperacionResultado(operacion_id=str(dto.operacion_id), actor_id=actor.id, detalle_id=detalle.id, accion=accion, huella=huella, respuesta=salida.model_dump(mode="json")))
+            repuesto_repository.add_operacion_resultado(db, OperacionResultado(operacion_id=str(dto.operacion_id), actor_id=actor.id, detalle_id=detalle.id, accion=accion, huella=huella, respuesta=salida.model_dump(mode="json")))
             if texto:
-                db.add(TallerSolicitudComentario(solicitud_id=ot.id, usuario_id=actor.id, tipo="GENERAL", comentario=texto))
+                repuesto_repository.add_comentario(db, TallerSolicitudComentario(solicitud_id=ot.id, usuario_id=actor.id, tipo="GENERAL", comentario=texto))
                 await taller_repository.touch_fecha_actualizacion(db, ot.id, version)
             await db.commit()
         except IntegrityError as exc:
@@ -123,7 +122,7 @@ class RepuestoService:
         if previo:
             return previo, False
         await self._autorizar(db, actor, ot, detalle)
-        articulo = await db.get(Repuesto, dto.repuesto_id)
+        articulo = await repuesto_repository.get_catalogo_by_id(db, dto.repuesto_id)
         if not articulo or not articulo.is_active:
             raise NotFoundException("Repuesto activo no encontrado")
         existente = await repuesto_repository.uso_vigente(db, detalle_id, articulo.id)
@@ -132,7 +131,7 @@ class RepuestoService:
         if existente:
             return await self._guardar(db, ot, detalle, actor, dto, "REPUESTO_ALTA", huella, existente), False
         registro = TallerRepuestoUtilizado(falla_detalle_id=detalle_id, repuesto_id=articulo.id, cantidad_utilizada=dto.cantidad, unidad_al_registrar=articulo.unidad, usuario_registro_id=actor.id, nombre_usuario_al_registrar=actor.nombre_completo, codigo_repuesto_al_registrar=articulo.codigo, nombre_repuesto_al_registrar=articulo.nombre, parte_repuesto_al_registrar=articulo.parte)
-        db.add(registro)
+        repuesto_repository.add_uso(db, registro)
         texto = f"Repuesto utilizado en '{describir_detalle_averia(detalle)}': [{articulo.codigo}] {articulo.nombre}; cantidad: {dto.cantidad}."
         return await self._guardar(db, ot, detalle, actor, dto, "REPUESTO_ALTA", huella, registro, texto), True
 
@@ -143,7 +142,7 @@ class RepuestoService:
         if previo:
             return previo
         await self._autorizar(db, actor, ot, detalle)
-        registro = await db.get(TallerRepuestoUtilizado, registro_id)
+        registro = await repuesto_repository.get_uso_by_id(db, registro_id)
         if not registro or registro.falla_detalle_id != detalle_id:
             raise NotFoundException("Registro de repuesto no encontrado")
         if actor.rol.upper() == "MECANICO" and registro.usuario_registro_id != actor.id:

@@ -54,9 +54,9 @@ class UserService:
 
         rol_obj = await user_repository.get_rol_by_nombre(db, rol_str)
         if not rol_obj:
-            rol_obj = Rol(nombre=rol_str, descripcion=f"Rol de {rol_str.capitalize()}")
-            db.add(rol_obj)
-            await db.flush()
+            rol_obj = await user_repository.crear_rol(
+                db, Rol(nombre=rol_str, descripcion=f"Rol de {rol_str.capitalize()}")
+            )
         return rol_obj
 
     async def _crear_usuario_entidad(

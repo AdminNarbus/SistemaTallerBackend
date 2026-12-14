@@ -1,20 +1,29 @@
-from datetime import datetime
 import json
 import logging
 from typing import Dict, List, Optional, Tuple
-from sqlalchemy import select, or_, and_, not_, func, text, union_all, case, literal, cast, Integer, String, Numeric
+from sqlalchemy import (
+    select,
+    and_,
+    not_,
+    func,
+    text,
+    union_all,
+    case,
+    literal,
+    cast,
+    Integer,
+    String,
+    Numeric,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, joinedload, aliased
+from sqlalchemy.orm import aliased
 
 from app.core.config import settings
 from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
-from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
-from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
 from app.modules.taller.models.taller_falla_evento import TallerFallaEvento
 from app.modules.taller.models.taller_ubicacion import TallerResultadoUbicacion, TallerResultadoColaborador
-from app.modules.taller.models.pauta_taller import PautaTallerItem, TallerSolicitudPauta
 from app.modules.taller.models.falla_taller import FallaTaller
 from app.modules.taller.models.categoria_falla import CategoriaFalla
 from app.modules.buses.models.bus import Bus
@@ -25,13 +34,9 @@ from app.modules.supervision.dtos.supervision_dto import (
     ResumenTallerDTO,
     MetricasEstadoDTO,
     CategoriaFrecuenciaDTO,
-    MecanicoCargaDTO,
 )
 from app.modules.supervision.constants import (
     TipoAlertaSupervision,
-    SeveridadAlerta,
-    DEFAULT_PAGE_SKIP,
-    DEFAULT_PAGE_LIMIT,
     BUS_SIN_NUMERO,
     CATEGORIA_SIN_ASIGNAR_NOMBRE,
 )

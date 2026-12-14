@@ -1,33 +1,16 @@
 import logging
-import time
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import select, update, delete, and_, or_, text, func
+from typing import Dict, List, Optional
+from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sqlalchemy.orm import selectinload, joinedload, noload
+from sqlalchemy.orm import joinedload
 
-from app.modules.auth.models.usuario import Usuario
-from app.modules.buses.models.bus import Bus
 from app.modules.taller.models.categoria_falla import CategoriaFalla
 from app.modules.taller.models.falla_taller import FallaTaller
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
-from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
-from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
-from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
-from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
-from app.modules.taller.models.pauta_taller import PautaTallerItem, TallerSolicitudPauta, TallerSolicitudPautaMecanico
-from app.modules.taller.models.taller_solicitud_estadia import TallerSolicitudEstadia
-from app.modules.taller.models.taller_solicitud_evidencia import TallerSolicitudEvidencia
-from app.modules.taller.models.taller_falla_evento import TallerFallaEvento
-from app.modules.taller.models.taller_falla_evento_mecanico import TallerFallaEventoMecanico
-from app.modules.taller.models.taller_ubicacion import TallerResultadoUbicacion
-from app.modules.taller.constants import DEFAULT_PAGE_SKIP, DEFAULT_PAGE_LIMIT
 
 logger = logging.getLogger(__name__)
 
 
-from app.modules.taller.utils import calcular_duracion_minutos
 
 
 class CatalogoTallerRepository:

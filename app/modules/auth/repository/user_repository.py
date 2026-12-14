@@ -179,6 +179,12 @@ class UserRepository:
         await db.flush()
         return user
 
+    async def crear_rol(self, db: AsyncSession, rol: Rol) -> Rol:
+        """Persiste un nuevo rol en sesión sin confirmar transacción."""
+        db.add(rol)
+        await db.flush()
+        return rol
+
     async def actualizar_datos_personales(
         self,
         db: AsyncSession,

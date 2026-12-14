@@ -49,3 +49,72 @@ class TelegramRepository:
         skip, limit = pagina
         stmt = select(TelegramEnvio).order_by(TelegramEnvio.id.desc()).offset(skip).limit(limit)
         return list((await db.scalars(stmt)).all())
+
+    async def listar_solicitudes_activas_vencimiento(self, db: AsyncSession) -> list[tuple]:
+        from app.modules.taller.models.taller_solicitud import TallerSolicitud
+
+        stmt = select(
+            TallerSolicitud.estado,
+            TallerSolicitud.fecha_creacion,
+            TallerSolicitud.fecha_liberacion,
+            TallerSolicitud.fecha_primer_ingreso_taller,
+        ).where(TallerSolicitud.estado != "FINALIZADO")
+        return list((await db.execute(stmt)).all())
+
+    async def proximo_reintento_pendiente(self, db: AsyncSession, since: datetime) -> datetime | None:
+        return await db.scalar(
+            select(TelegramEnvio.proximo_intento)
+            .where(
+                TelegramEnvio.estado == "REINTENTABLE",
+                TelegramEnvio.intentos < MAX_INTENTOS,
+                TelegramEnvio.proximo_intento > since,
+            )
+            .order_by(TelegramEnvio.proximo_intento)
+            .limit(1)
+        )
+
+    def agregar_envio(self, db: AsyncSession, envio: TelegramEnvio) -> None:
+        db.add(envio)
+
+    async def reservar_solicitud_pendiente(
+        self, db: AsyncSession, tipo: str, ahora: datetime
+    ) -> TelegramEnvio | None:
+        from sqlalchemy import or_
+
+        candidato = (
+            select(TelegramEnvio.id)
+            .where(
+                TelegramEnvio.tipo == tipo,
+                or_(
+                    TelegramEnvio.estado == "PENDIENTE",
+                    (TelegramEnvio.estado == "REINTENTABLE")
+                    & (TelegramEnvio.proximo_intento <= ahora)
+                    & (TelegramEnvio.intentos < MAX_INTENTOS),
+                ),
+            )
+            .order_by(TelegramEnvio.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = (
+            update(TelegramEnvio)
+            .where(
+                TelegramEnvio.id == candidato,
+                TelegramEnvio.estado.in_(["PENDIENTE", "REINTENTABLE"]),
+            )
+            .values(
+                estado="ENVIANDO",
+                updated_at=ahora,
+                intentos=TelegramEnvio.intentos
+                + (TelegramEnvio.estado == "REINTENTABLE").cast(TelegramEnvio.intentos.type),
+                proximo_intento=None,
+            )
+            .returning(TelegramEnvio)
+        )
+        return (await db.scalars(stmt)).first()
+
+    async def get_by_clave(self, db: AsyncSession, clave: str) -> TelegramEnvio | None:
+        return await db.scalar(select(TelegramEnvio).where(TelegramEnvio.clave == clave))
+
+
+telegram_repository = TelegramRepository()

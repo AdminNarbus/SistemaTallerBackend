@@ -3,14 +3,11 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.pg_locks import LOCK_TELEGRAM_ALERTAS, try_advisory_xact_lock
-from app.modules.supervision.models import TelegramEnvio
+from app.modules.supervision.repository.telegram_repository import telegram_repository
 from app.modules.supervision.services.telegram_service import telegram_service
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.taller.services.telegram_solicitud_service import despachar_solicitudes
 
 logger = logging.getLogger(__name__)
@@ -27,10 +24,7 @@ class TelegramScheduler:
     async def next_deadline(self, db, since=None):
         now = datetime.now(timezone.utc)
         since = since or now
-        rows = (await db.execute(select(
-            TallerSolicitud.estado, TallerSolicitud.fecha_creacion,
-            TallerSolicitud.fecha_liberacion, TallerSolicitud.fecha_primer_ingreso_taller,
-        ).where(TallerSolicitud.estado != "FINALIZADO"))).all()
+        rows = await telegram_repository.listar_solicitudes_activas_vencimiento(db)
         deadlines = []
         for estado, creada, liberada, ingreso in rows:
             if estado == "LIBERADO":
@@ -47,10 +41,7 @@ class TelegramScheduler:
                 fecha_limite = fecha + timedelta(hours=horas, minutes=-3, seconds=1)
                 if fecha_limite > since:
                     deadlines.append(fecha_limite)
-        retry = await db.scalar(select(TelegramEnvio.proximo_intento).where(
-            TelegramEnvio.estado == "REINTENTABLE", TelegramEnvio.intentos < 3,
-            TelegramEnvio.proximo_intento > since,
-        ).order_by(TelegramEnvio.proximo_intento).limit(1))
+        retry = await telegram_repository.proximo_reintento_pendiente(db, since)
         if retry:
             deadlines.append(retry.replace(tzinfo=timezone.utc) if retry.tzinfo is None else retry)
         return min(deadlines) if deadlines else None

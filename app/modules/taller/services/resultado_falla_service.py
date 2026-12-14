@@ -5,24 +5,21 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import UploadFile
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleException, ConflictException, NotFoundException, PermissionException
-from app.modules.taller.constants import EstadoFalla, TipoEventoFalla
+from app.modules.taller.constants import TipoEventoFalla
 from app.modules.taller.dtos.averias_dto import CheckFallaDTO, DetalleUpdateDTO, MecanicoResumenDTO
 from app.modules.taller.dtos.taller_ubicacion_dto import UbicacionEventoDTO, TallerSnapshotDTO
 from app.modules.taller.dtos.taller_ubicacion_dto import CorregirUbicacionDTO
 from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
-from app.modules.taller.models.taller_falla_evento import TallerFallaEvento
-from app.modules.taller.models.taller_falla_evento_mecanico import TallerFallaEventoMecanico
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_ubicacion import (
-    Ciudad, OperacionResultado, Taller, TallerResultadoColaborador, TallerResultadoUbicacion,
+    OperacionResultado, TallerResultadoColaborador, TallerResultadoUbicacion,
 )
 from app.modules.taller.repository.taller_repository import taller_repository
+from app.modules.taller.repository.taller_ubicacion_repository import taller_ubicacion_repository
 from app.modules.taller.services.bitacora_adjuntos import guardar_adjuntos_bitacora
 from app.modules.taller.services.bitacora_textos import agregar_texto, formatear_reparacion
 from app.modules.taller.services.trazabilidad_fallas import registrar_evento_falla
@@ -39,30 +36,28 @@ class ResultadoFallaService:
         detalle = await taller_repository.get_detalle_operacional(db, solicitud_id, detalle_id)
         if detalle is None:
             raise NotFoundException("Detalle de falla no encontrado en esta OT")
-        evento = await db.get(TallerFallaEvento, evento_id)
+        evento = await taller_ubicacion_repository.get_evento_falla(db, evento_id)
         if evento is None or evento.detalle_id != detalle_id:
             raise NotFoundException("El evento no pertenece a esta falla")
         huella = hashlib.sha256(json.dumps(
             {"evento_id": evento_id, "payload": dto.model_dump(mode="json")}, sort_keys=True
         ).encode()).hexdigest()
-        previa = await db.get(OperacionResultado, str(dto.operacion_id))
+        previa = await taller_ubicacion_repository.get_operacion_resultado(db, str(dto.operacion_id))
         if previa:
             if (previa.actor_id, previa.detalle_id, previa.accion, previa.huella) != (actor_id, detalle_id, "UBICACION", huella):
                 raise ConflictException("operacion_id ya fue usado con otro contenido")
             return UbicacionEventoDTO.model_validate(previa.respuesta)
         if evento.tipo_evento not in ("RESUELTA", "INCOMPLETA"):
             raise BusinessRuleException("Solo se puede ubicar un resultado RESUELTA o INCOMPLETA")
-        if await db.scalar(select(TallerSolicitud.id).where(TallerSolicitud.id == solicitud_id)) is None:
+        if not await taller_ubicacion_repository.solicitud_existe(db, solicitud_id):
             raise NotFoundException("OT no encontrada")
-        latest = await db.scalar(select(TallerResultadoUbicacion).where(
-            TallerResultadoUbicacion.evento_id == evento_id
-        ).order_by(TallerResultadoUbicacion.version.desc()).limit(1))
+        latest = await taller_ubicacion_repository.get_ultima_ubicacion_evento(db, evento_id)
         if (latest.id if latest else None) != dto.ubicacion_esperada_id:
             raise ConflictException("La ubicación cambió; recargue la historia de la falla")
         ids = [dto.taller_id, *dto.talleres_colaboradores_ids]
         if len(ids) != len(set(ids)):
             raise BusinessRuleException("No repita el taller responsable como colaborador")
-        talleres = list((await db.scalars(select(Taller).where(Taller.id.in_(ids)).order_by(Taller.id))).all())
+        talleres = await taller_ubicacion_repository.get_talleres_por_ids(db, ids)
         if len(talleres) != len(ids):
             raise NotFoundException("Uno o más talleres no existen")
         por_id = {t.id: t for t in talleres}
@@ -70,7 +65,7 @@ class ResultadoFallaService:
             por_id[dto.taller_id], [por_id[i] for i in dto.talleres_colaboradores_ids],
             actor_id, actor_nombre, str(dto.operacion_id), dto.motivo)
         salida = self._ubicacion_dto(nueva)
-        db.add(OperacionResultado(operacion_id=str(dto.operacion_id), actor_id=actor_id,
+        taller_ubicacion_repository.add_operacion_resultado(db, OperacionResultado(operacion_id=str(dto.operacion_id), actor_id=actor_id,
             accion="UBICACION", detalle_id=detalle_id, huella=huella,
             respuesta=salida.model_dump(mode="json")))
         await taller_repository.touch_fecha_actualizacion(db, solicitud_id)
@@ -95,13 +90,13 @@ class ResultadoFallaService:
         detalle = await taller_repository.get_detalle_operacional(db, solicitud_id, detalle_id)
         if detalle is None:
             raise NotFoundException("Detalle de falla no encontrado")
-        cabecera = (await db.execute(select(TallerSolicitud.estado, TallerSolicitud.es_ot).where(TallerSolicitud.id == solicitud_id))).first()
+        cabecera = await taller_ubicacion_repository.get_cabecera_solicitud(db, solicitud_id)
         if cabecera is None:
             raise NotFoundException("Solicitud de taller no encontrada")
         solicitud_estado = cabecera.estado
 
         huella = await self._huella(dto, fotos)
-        previa = await db.get(OperacionResultado, str(dto.operacion_id))
+        previa = await taller_ubicacion_repository.get_operacion_resultado(db, str(dto.operacion_id))
         if previa:
             return self._replay(previa, actor_id, detalle_id, huella)
         if not cabecera.es_ot:
@@ -110,10 +105,7 @@ class ResultadoFallaService:
         exigir_falla_aprobada(detalle)
         if solicitud_estado == "FINALIZADO":
             raise BusinessRuleException("Reabra la OT antes de registrar un resultado")
-        evento_vigente_id = await db.scalar(
-            select(TallerFallaEvento.id).where(TallerFallaEvento.detalle_id == detalle_id)
-            .order_by(TallerFallaEvento.id.desc()).limit(1)
-        )
+        evento_vigente_id = await taller_ubicacion_repository.get_ultimo_evento_id_detalle(db, detalle_id)
         if evento_vigente_id != dto.evento_esperado_id:
             raise ConflictException("La falla cambió desde que se cargó; recargue la OT")
 
@@ -207,7 +199,7 @@ class ResultadoFallaService:
             solicitud_id=solicitud_id, usuario_id=actor_id, tipo=tipo_comentario,
             comentario=texto, fecha_registro=ahora, fecha_evento=fecha,
         )
-        db.add(comentario)
+        taller_repository.add_comentario(db, comentario)
         await taller_repository.touch_fecha_actualizacion(db, solicitud_id, ahora)
         await guardar_adjuntos_bitacora(db, comentario=comentario, solicitud_id=solicitud_id,
             detalle_id=detalle_id, usuario_id=actor_id, fotos=fotos)
@@ -227,7 +219,7 @@ class ResultadoFallaService:
         recibo = OperacionResultado(operacion_id=str(dto.operacion_id), actor_id=actor_id,
             accion=target, detalle_id=detalle_id, huella=huella,
             respuesta=respuesta.model_dump(mode="json"))
-        db.add(recibo)
+        taller_ubicacion_repository.add_operacion_resultado(db, recibo)
         try:
             await db.commit()
         except IntegrityError as exc:
@@ -299,7 +291,7 @@ class ResultadoFallaService:
         if responsable_id in colaboradores_ids or len(colaboradores_ids) != len(set(colaboradores_ids)):
             raise BusinessRuleException("El responsable no puede repetirse como colaborador")
         ids = [responsable_id, *colaboradores_ids]
-        talleres = list((await db.scalars(select(Taller).join(Ciudad).where(Taller.id.in_(ids)).order_by(Taller.id))).all())
+        talleres = await taller_ubicacion_repository.get_talleres_por_ids(db, ids, with_ciudad=True)
         if len(talleres) != len(ids):
             raise NotFoundException("Uno o más talleres no existen")
         por_id = {t.id: t for t in talleres}
@@ -324,7 +316,7 @@ class ResultadoFallaService:
                     fecha_asignacion=ahora, resuelto_en_esta_asignacion=False,
                 )
                 asignacion.mecanico = autor
-                db.add(asignacion)
+                taller_repository.add_asignacion_falla(db, asignacion)
 
     async def _guardar_ubicacion(self, db, evento_id, version, taller, colaboradores, actor_id, actor_nombre, operacion_id, motivo):
         ubicacion = TallerResultadoUbicacion(
@@ -338,7 +330,7 @@ class ResultadoFallaService:
                 taller_tipo_snapshot=colaborador.tipo, ciudad_id_snapshot=colaborador.ciudad_id,
                 ciudad_nombre_snapshot=colaborador.ciudad.nombre,
             ) for colaborador in colaboradores]
-        db.add(ubicacion)
+        taller_ubicacion_repository.add_ubicacion(db, ubicacion)
         await db.flush()
         return ubicacion
 

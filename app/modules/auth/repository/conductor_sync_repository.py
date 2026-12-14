@@ -51,5 +51,8 @@ class ConductorSyncRepository:
         db.add(registro)
         await db.flush()
 
+    def agregar_usuario(self, db: AsyncSession, usuario: Usuario) -> None:
+        db.add(usuario)
+
 
 conductor_sync_repository = ConductorSyncRepository()

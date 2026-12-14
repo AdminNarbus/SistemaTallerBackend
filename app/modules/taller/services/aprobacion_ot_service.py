@@ -38,7 +38,7 @@ async def aprobar_como_ot(db: AsyncSession, solicitud: TallerSolicitud, aprobaci
         solicitud_id=solicitud.id, usuario_id=aprobacion.actor_id, tipo="SISTEMA",
         comentario=f"Solicitud aprobada como OT. {aprobacion.motivo}", fecha_registro=now,
     )
-    db.add(comentario)
+    taller_repository.add_comentario(db, comentario)
     attach_comentario_safe(solicitud, comentario, aprobacion.actor_nombre)
     logger.info("Solicitud aprobada como OT | id=%s | actor_id=%s | motivo=%s",
                 solicitud.id, aprobacion.actor_id, aprobacion.motivo)

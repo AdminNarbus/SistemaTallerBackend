@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,13 +23,9 @@ from app.modules.taller.models.taller_solicitud_estadia import TallerSolicitudEs
 from app.modules.taller.models.taller_solicitud_evidencia import TallerSolicitudEvidencia
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.dtos import (
-    CategoriaFallaDTO,
-    EstadiaTallerDTO,
-    FallaTallerDTO,
     SolicitudCreateDTO,
     SolicitudDetalleDTO,
     SolicitudDTO,
-    SolicitudEvidenciaDTO,
     SolicitudResumenDTO,
 )
 from app.modules.taller.repository.taller_repository import (
@@ -668,7 +664,7 @@ class SolicitudService:
                 None,
             )
             solicitud.foto_url = otra_ev.url if otra_ev else None
-            db.add(solicitud)
+            self.repo.add_solicitud(db, solicitud)
 
         # 5. Registrar en bitácora inmutable
         sup_nom = supervisor_nombre or "Supervisor"

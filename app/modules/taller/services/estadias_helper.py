@@ -5,10 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.taller.models.taller_solicitud_estadia import TallerSolicitudEstadia
-from app.modules.taller.repository.taller_repository import (
-    TallerRepository,
-    taller_repository,
-)
+from app.modules.taller.repository.taller_repository import TallerRepository
 from app.modules.taller.utils import calcular_horas_en_taller
 
 logger = logging.getLogger(__name__)
@@ -163,7 +160,7 @@ async def cerrar_estadia_activa(
         )
         estadia_abierta.horas_estadia = duracion_horas
         estadia_abierta.motivo_salida = motivo_salida
-        db.add(estadia_abierta)
+        repo.add_estadia(db, estadia_abierta)
 
         horas_previas = float(solicitud.horas_taller_acumuladas or 0.0)
         solicitud.horas_taller_acumuladas = round(horas_previas + duracion_horas, 1)

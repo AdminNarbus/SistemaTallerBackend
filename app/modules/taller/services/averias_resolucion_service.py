@@ -5,48 +5,26 @@ from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleException, NotFoundException, PermissionException
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.modules.auth.constants import RolUsuario
 from app.modules.taller.constants import EstadoSolicitud, EstadoFalla, TipoEventoFalla
 from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
-from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
-from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
 from app.modules.taller.dtos import (
     AgregarFallaDTO,
     CheckFallaDTO,
     DetalleUpdateDTO,
-    EditarFallaDTO,
     MecanicoResumenDTO,
     ReportarRepuestoDTO,
     ResolverFallaSupervisoraDTO,
-    SolicitudDTO,
 )
-from app.modules.taller.repository.taller_repository import (
-    TallerRepository,
-    taller_repository,
-)
-from app.modules.taller.utils import (
-    calcular_duracion_minutos,
-    describir_detalle_averia,
-)
-from app.modules.taller.services.mappers import orm_to_solicitud_dto
+from app.modules.taller.utils import describir_detalle_averia
 from app.modules.taller.services.bitacora_textos import agregar_texto, formatear_reparacion
-from app.modules.taller.services.estadias_helper import (
-    asegurar_ingreso_taller_y_estadia,
-    attach_comentario_safe,
-    attach_mecanico_safe,
-)
 from app.modules.taller.services.bitacora_adjuntos import guardar_adjuntos_bitacora
 from app.modules.taller.services.trazabilidad_fallas import registrar_evento_falla
 
-from app.modules.taller.services.trazabilidad_estados import RegistroEstadoOT, registrar_evento_estado
 
-from app.modules.taller.services.aprobacion_ot_service import AprobacionOT, aprobar_como_ot
 
-from app.modules.taller.services.revision_falla_service import (
-    aprobar_detalle, exigir_falla_aprobada, puede_aprobar_reporte,
-)
+from app.modules.taller.services.revision_falla_service import exigir_falla_aprobada
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +221,7 @@ class AveriasResolucionMixin:
         ):
             texto_check = agregar_texto(texto_check, observacion)
 
-        db.add(detalle_target)
+        self.repo.add_detalle(db, detalle_target)
 
         comentario_entry = TallerSolicitudComentario(
             solicitud_id=solicitud_id,
@@ -532,7 +510,7 @@ class AveriasResolucionMixin:
             detalle_target.motivo_incompleto = None
             if primer_mec_obj and resolutor_id_principal == primer_mec_obj.id:
                 detalle_target.mecanico_resolvio = primer_mec_obj
-            db.add(detalle_target)
+            self.repo.add_detalle(db, detalle_target)
 
             if len(nombres_equipo) > 1:
                 mec_nom = ", ".join(nombres_equipo)
@@ -555,7 +533,7 @@ class AveriasResolucionMixin:
             detalle_target.mecanico_resolvio = None
             motivo_limpio = (dto.motivo_incompleto or dto.comentario or "").strip() or None
             detalle_target.motivo_incompleto = motivo_limpio
-            db.add(detalle_target)
+            self.repo.add_detalle(db, detalle_target)
 
             texto_check = agregar_texto(f"Incompleta: {falla_nom}", motivo_limpio)
             if dto.comentario and dto.comentario.strip() != motivo_limpio:
@@ -571,7 +549,7 @@ class AveriasResolucionMixin:
             detalle_target.mecanico_resolvio_id = None
             detalle_target.mecanico_resolvio = None
             detalle_target.motivo_incompleto = None
-            db.add(detalle_target)
+            self.repo.add_detalle(db, detalle_target)
 
             texto_check = agregar_texto(f"Reapertura: {falla_nom}", dto.comentario)
             tipo_check = "REAPERTURA"

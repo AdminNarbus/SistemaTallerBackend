@@ -1,20 +1,15 @@
-from datetime import datetime
 import logging
-from typing import List, Optional
-from fastapi import APIRouter, Body, Depends, Path, Query, Request, Response, status
+from typing import Optional
+from fastapi import APIRouter, Body, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, require_supervisor_or_admin
 from app.modules.auth.dtos.usuario_dto import UsuarioResponseDTO
-from app.modules.auth.services.auth_service import auth_service
-from app.modules.buses.dtos import BusCreateDTO, BusDarDeBajaDTO, BusResponseDTO
-from app.modules.buses.services import bus_fleet_service
 from app.modules.taller.dtos import (
     ActualizarMecanicosFallaDTO,
     AsignarFallasSupervisoraDTO,
     CambiarEstadoSolicitudDTO,
     SolicitudDTO,
-    SolicitudResumenDTO,
     AgregarFallaDTO,
     EditarFallaDTO,
     ResolverFallaSupervisoraDTO,
@@ -22,20 +17,7 @@ from app.modules.taller.dtos import (
 )
 from app.modules.taller.api.request_parsers import parse_json_or_multipart
 from app.modules.taller.constants import EstadoFalla
-from app.modules.supervision.constants import (
-    DEFAULT_PAGE_SKIP,
-    DEFAULT_PAGE_LIMIT,
-    MAX_PAGE_LIMIT,
-    ESTADOS_VALIDOS_AUDITORIA,
-)
-from app.modules.supervision.dtos import (
-    ResumenTallerDTO,
-    AlertaSupervisionDTO,
-    MecanicoCargaDTO,
-    SolicitudAuditoriaDTO,
-)
 from app.modules.supervision.services import supervision_service
-from app.modules.supervision.api.pauta_router import router as pauta_router
 from app.modules.supervision.dtos.pauta_dto import SolicitudDetalleSupervisionDTO
 from app.modules.taller.services.averias_service import averias_service
 

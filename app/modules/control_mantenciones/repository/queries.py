@@ -392,3 +392,24 @@ def historial_consulta(filtros: Any) -> Any:
         registros.c.fecha.desc().nullslast(),
         registros.c.id.desc(),
     )
+
+
+def panel_export_consulta(
+    filtros: Any, fecha_hoy: date, dias_recientes: int, estados: list[str]
+) -> Any:
+    from app.modules.control_mantenciones.repository.screens import panel_consulta
+
+    base = panel_consulta(filtros, fecha_hoy, dias_recientes).subquery()
+    consulta = select(
+        base.c.numero_bus,
+        base.c.marca,
+        base.c.patente,
+        base.c.servicio,
+        base.c.ultima_lectura,
+        base.c.kilometraje_actual,
+    )
+    if estados:
+        return consulta.where(base.c.estado_kilometraje.in_(estados)).order_by(
+            base.c.restantes.asc().nullslast(), base.c.numero_bus, base.c.bus_id
+        )
+    return consulta.order_by(base.c.numero_bus, base.c.bus_id)

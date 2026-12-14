@@ -49,3 +49,49 @@ class WhatsappRepository:
         skip, limit = pagina
         stmt = select(WhatsappEnvio).order_by(WhatsappEnvio.id.desc()).offset(skip).limit(limit)
         return list((await db.scalars(stmt)).all())
+
+    def agregar_envio(self, db: AsyncSession, envio: WhatsappEnvio) -> None:
+        db.add(envio)
+
+    async def reservar_solicitud_pendiente(
+        self, db: AsyncSession, tipo: str, ahora: datetime
+    ) -> WhatsappEnvio | None:
+        from sqlalchemy import or_
+
+        candidato = (
+            select(WhatsappEnvio.id)
+            .where(
+                WhatsappEnvio.tipo == tipo,
+                or_(
+                    WhatsappEnvio.estado == "PENDIENTE",
+                    (WhatsappEnvio.estado == "REINTENTABLE")
+                    & (WhatsappEnvio.proximo_intento <= ahora)
+                    & (WhatsappEnvio.intentos < MAX_INTENTOS),
+                ),
+            )
+            .order_by(WhatsappEnvio.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = (
+            update(WhatsappEnvio)
+            .where(
+                WhatsappEnvio.id == candidato,
+                WhatsappEnvio.estado.in_(["PENDIENTE", "REINTENTABLE"]),
+            )
+            .values(
+                estado="ENVIANDO",
+                updated_at=ahora,
+                intentos=WhatsappEnvio.intentos
+                + (WhatsappEnvio.estado == "REINTENTABLE").cast(WhatsappEnvio.intentos.type),
+                proximo_intento=None,
+            )
+            .returning(WhatsappEnvio)
+        )
+        return (await db.scalars(stmt)).first()
+
+    async def get_by_clave(self, db: AsyncSession, clave: str) -> WhatsappEnvio | None:
+        return await db.scalar(select(WhatsappEnvio).where(WhatsappEnvio.clave == clave))
+
+
+whatsapp_repository = WhatsappRepository()

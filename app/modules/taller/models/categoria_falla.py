@@ -1,4 +1,3 @@
-from typing import Optional
 from sqlalchemy import text, Boolean, String
 from sqlalchemy.orm import Mapped, mapped_column
 

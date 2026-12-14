@@ -57,7 +57,7 @@ async def guardar_adjuntos_bitacora(
             size_bytes=resultado.get("size_bytes"),
             content_type=resultado.get("content_type"),
         )
-        db.add(evidencia)
+        taller_repository.add_evidencia(db, evidencia)
         evidencias.append(evidencia)
         adjuntos.append(
             ComentarioAdjuntoDTO(

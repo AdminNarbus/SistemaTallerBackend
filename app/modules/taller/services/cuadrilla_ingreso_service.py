@@ -8,25 +8,8 @@ from app.modules.taller.constants import EstadoFalla, EstadoSolicitud
 from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFalla
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
-from app.modules.taller.dtos import (
-    ActualizarMecanicosFallaDTO,
-    AgregarColaboradorDTO,
-    AsignarFallasSupervisoraDTO,
-    AutoasignarFallasDTO,
-    LiberarTurnoDTO,
-    SolicitudDTO,
-    TerminarAvanceDTO,
-    TomarTrabajoDTO,
-)
-from app.modules.taller.repository.taller_repository import (
-    TallerRepository,
-    taller_repository,
-)
-from app.modules.taller.utils import (
-    calcular_duracion_minutos,
-    describir_detalle_averia,
-)
-from app.modules.taller.services.mappers import orm_to_solicitud_dto
+from app.modules.taller.dtos import AgregarColaboradorDTO, SolicitudDTO, TomarTrabajoDTO
+from app.modules.taller.utils import describir_detalle_averia
 from app.modules.taller.services.bitacora_textos import agregar_texto, unir_nombres
 from app.modules.taller.services.estadias_helper import (
     asegurar_ingreso_taller_y_estadia,
@@ -39,7 +22,6 @@ from app.modules.taller.services.trazabilidad_estados import RegistroEstadoOT, r
 from app.modules.taller.services.aprobacion_ot_service import AprobacionOT, aprobar_como_ot
 from app.modules.taller.services.solicitud_service import SolicitudService
 
-from app.modules.taller.services.revision_falla_service import aprobar_detalle
 
 logger = logging.getLogger(__name__)
 

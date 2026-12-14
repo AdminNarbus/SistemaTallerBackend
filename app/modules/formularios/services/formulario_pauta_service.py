@@ -1,7 +1,6 @@
 import logging
 from datetime import datetime, timezone
 from typing import List, Optional
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleException, NotFoundException
@@ -20,7 +19,6 @@ from app.modules.formularios.repository.pauta_repository import (
     pauta_repository,
 )
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
-from app.modules.taller.models.taller_solicitud import TallerSolicitud
 from app.core.realtime.events import RealtimeEvent, publish_event_soon
 
 logger = logging.getLogger(__name__)
@@ -193,18 +191,12 @@ class FormularioPautaService:
         )
 
         # 3. Registrar comentario de bitácora
-        comentario_entry = TallerSolicitudComentario(
+        await self.repo.registrar_comentario_y_touch(
+            db,
             solicitud_id=solicitud_id,
             usuario_id=mecanico_id,
-            tipo="CHECKLIST",
             comentario=f"Pauta: {len(dto.respuestas)} ítem(s)",
-            fecha_registro=now,
-        )
-        db.add(comentario_entry)
-        await db.execute(
-            update(TallerSolicitud)
-            .where(TallerSolicitud.id == solicitud_id)
-            .values(fecha_actualizacion=now)
+            now=now,
         )
 
         await db.commit()

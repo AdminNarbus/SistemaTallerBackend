@@ -1,4 +1,3 @@
-from typing import Optional
 from sqlalchemy import text, Index, Boolean, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 

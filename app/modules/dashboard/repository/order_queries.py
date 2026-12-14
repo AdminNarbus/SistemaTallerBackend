@@ -1,12 +1,11 @@
 """Composición de WHERE compartida por listados, gráficos y métricas."""
 
-from sqlalchemy import Integer, String, and_, case, cast, exists, func, select, union
+from sqlalchemy import Integer, String, and_, case, cast, exists, func, select
 
 from app.modules.dashboard.constants import AGE_GROUPS
-from app.modules.dashboard.repository.relations import D, V
+from app.modules.dashboard.repository.relations import D
 from app.modules.dashboard.repository.sql_expressions import (
     BusKey,
-    EndOfDay,
     Hours,
     LocalDay,
     MonthKey,

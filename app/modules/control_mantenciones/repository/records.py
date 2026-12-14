@@ -2,7 +2,6 @@
 
 from typing import Any
 
-from datetime import date
 from typing import Any
 
 from sqlalchemy import (
@@ -10,8 +9,6 @@ from sqlalchemy import (
     Integer,
     String,
     any_,
-    and_,
-    case,
     cast,
     delete,
     func,

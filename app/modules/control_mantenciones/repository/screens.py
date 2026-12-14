@@ -3,13 +3,11 @@
 from typing import Any
 
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
-from sqlalchemy import JSON, column, func, literal, or_, select
+from sqlalchemy import column, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import NotFoundException
 from app.modules.buses.models.bus import Bus
 from app.modules.control_mantenciones.dtos.contracts import Filtros
 from app.modules.control_mantenciones.models.entities import ControlEvento as Evento
@@ -19,12 +17,7 @@ from app.modules.control_mantenciones.repository.queries import (
     panel_consulta,
 )
 from app.modules.control_mantenciones.repository.records import RecordsRepository
-from app.modules.control_mantenciones.services.domain import (
-    PASO_EJE_Y,
-    desplazar_mes,
-    hoy,
-    proyectar,
-)
+from app.modules.control_mantenciones.services.domain import hoy
 from app.modules.control_mantenciones.dtos.serialization import snapshot
 
 

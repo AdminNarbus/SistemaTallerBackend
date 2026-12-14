@@ -11,7 +11,7 @@ from io import BytesIO
 from app.core.config import settings
 from app.modules.control_mantenciones.repository.queries import (
     historial_consulta,
-    panel_consulta,
+    panel_export_consulta,
 )
 from app.modules.control_mantenciones.services.domain import hoy
 from app.modules.control_mantenciones.repository.screens import ReadRepository
@@ -80,8 +80,11 @@ async def exportar(db: Any, filtros: Any, area: str, estados_panel: str = "") ->
 
     servicio = ReadRepository(db)
     if area == "panel":
-        consulta = panel_consulta(
-            filtros, hoy(), settings.CONTROL_MANTENCIONES_DIAS_RECIENTES
+        estados = [x for x in estados_panel.split(",") if x in {"Vencida", "Crítica", "Próxima", "Al día"}]
+        if estados_panel and len(estados) != len(estados_panel.split(",")):
+            raise ValueError("Filtro de estados inválido")
+        consulta = panel_export_consulta(
+            filtros, hoy(), settings.CONTROL_MANTENCIONES_DIAS_RECIENTES, estados
         )
     elif area in {"eventos", "cargas"}:
         consulta = servicio.consulta_eventos(
@@ -89,18 +92,6 @@ async def exportar(db: Any, filtros: Any, area: str, estados_panel: str = "") ->
         )
     else:
         consulta = historial_consulta(filtros)
-    if area == "panel":
-        from sqlalchemy import select
-        estados = [x for x in estados_panel.split(",") if x in {"Vencida", "Crítica", "Próxima", "Al día"}]
-        if estados_panel and len(estados) != len(estados_panel.split(",")):
-            raise ValueError("Filtro de estados inválido")
-        base = consulta.subquery()
-        consulta = select(base.c.numero_bus, base.c.marca, base.c.patente,
-                          base.c.servicio, base.c.ultima_lectura, base.c.kilometraje_actual)
-        if estados:
-            consulta = consulta.where(base.c.estado_kilometraje.in_(estados)).order_by(base.c.restantes.asc().nullslast(), base.c.numero_bus, base.c.bus_id)
-        else:
-            consulta = consulta.order_by(base.c.numero_bus, base.c.bus_id)
     libro = Workbook(write_only=True)
     hoja = libro.create_sheet("Reporte")
     resultado = await db.stream(consulta)

@@ -8,8 +8,6 @@ from decimal import Decimal
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
-from fastapi.encoders import jsonable_encoder
-from sqlalchemy import delete, func, select
 
 from app.core.exceptions import BusinessRuleException, ConflictException
 from app.modules.control_mantenciones.dtos.contracts import (
@@ -29,10 +27,7 @@ from app.modules.control_mantenciones.services.domain import (
     motivos_secuencia,
     numero,
 )
-from app.modules.control_mantenciones.services.operations import (
-    OperationsService,
-    snapshot,
-)
+from app.modules.control_mantenciones.services.operations import OperationsService
 from app.modules.control_mantenciones.services.transactions import atomic
 
 MAX_BYTES = 20 * 1024 * 1024

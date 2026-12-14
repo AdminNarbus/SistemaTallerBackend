@@ -1,4 +1,4 @@
-from sqlalchemy import and_, case, func, literal, select, union_all
+from sqlalchemy import func, literal, select, union_all
 
 from app.modules.dashboard.constants import AGE_GROUPS, RANKING_LIMIT, WORKSHOP_GROUPS
 from app.modules.dashboard.repository.base import (
@@ -8,13 +8,8 @@ from app.modules.dashboard.repository.base import (
     valid_duration,
 )
 from app.modules.dashboard.repository.order_queries import period_conditions
-from app.modules.dashboard.repository.relations import B, D, E, V
-from app.modules.dashboard.repository.sql_expressions import (
-    EndOfDay,
-    Median,
-    MonthKey,
-    WeekKey,
-)
+from app.modules.dashboard.repository.relations import B, D
+from app.modules.dashboard.repository.sql_expressions import Median, MonthKey, WeekKey
 
 
 class DashboardRepository(ReadRepository):

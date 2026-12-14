@@ -16,10 +16,10 @@ class TallerUbicacionCatalogoService:
         if await taller_ubicacion_repository.ciudad_por_codigo(db, codigo):
             raise ConflictException("Ya existe una ciudad con ese código")
         ciudad = Ciudad(codigo=codigo, nombre=dto.nombre.strip())
-        db.add(ciudad)
+        taller_ubicacion_repository.add_ciudad(db, ciudad)
         try:
             await db.commit()
-            await db.refresh(ciudad)
+            await taller_ubicacion_repository.refresh(db, ciudad)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException("Ya existe una ciudad con ese código") from exc
@@ -32,9 +32,9 @@ class TallerUbicacionCatalogoService:
         if not await taller_ubicacion_repository.ciudad(db, dto.ciudad_id):
             raise NotFoundException("Ciudad no encontrada")
         taller = Taller(nombre=dto.nombre.strip(), ciudad_id=dto.ciudad_id, tipo=dto.tipo)
-        db.add(taller)
+        taller_ubicacion_repository.add_taller(db, taller)
         await db.commit()
-        await db.refresh(taller)
+        await taller_ubicacion_repository.refresh(db, taller)
         return taller
 
     async def actualizar_taller(self, db: AsyncSession, taller_id: int, dto: TallerActualizarDTO):
@@ -49,7 +49,7 @@ class TallerUbicacionCatalogoService:
         for campo, valor in cambios.items():
             setattr(taller, campo, valor.strip() if campo == "nombre" else valor)
         await db.commit()
-        await db.refresh(taller)
+        await taller_ubicacion_repository.refresh(db, taller)
         return taller
 
 

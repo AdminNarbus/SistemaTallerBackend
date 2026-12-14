@@ -154,7 +154,7 @@ class ConductorSyncService:
             nuevo = usuario is None
             if nuevo:
                 usuario = Usuario(rol_id=rol.id)
-                db.add(usuario)
+                repository.agregar_usuario(db, usuario)
             estado_anterior = usuario.is_active
             cambiado = await asyncio.to_thread(aplicar_conductor, usuario, conductor)
             if not nuevo and estado_anterior != conductor.activo:

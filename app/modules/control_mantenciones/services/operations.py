@@ -2,11 +2,7 @@
 
 from typing import Any
 
-from datetime import date
-from decimal import Decimal
 
-from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (

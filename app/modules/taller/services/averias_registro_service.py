@@ -1,7 +1,6 @@
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
-from fastapi import UploadFile
+from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleException, NotFoundException, PermissionException
@@ -12,32 +11,15 @@ from app.modules.taller.models.taller_asignacion_falla import TallerAsignacionFa
 from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
 from app.modules.taller.models.taller_solicitud_detalle import TallerSolicitudDetalle
 from app.modules.taller.models.taller_solicitud_mecanico import TallerSolicitudMecanico
-from app.modules.taller.dtos import (
-    AgregarFallaDTO,
-    CheckFallaDTO,
-    DetalleUpdateDTO,
-    EditarFallaDTO,
-    MecanicoResumenDTO,
-    ReportarRepuestoDTO,
-    ResolverFallaSupervisoraDTO,
-    SolicitudDTO,
-)
-from app.modules.taller.repository.taller_repository import (
-    TallerRepository,
-    taller_repository,
-)
-from app.modules.taller.utils import (
-    calcular_duracion_minutos,
-    describir_detalle_averia,
-)
+from app.modules.taller.dtos import AgregarFallaDTO, EditarFallaDTO, SolicitudDTO
+from app.modules.taller.utils import calcular_duracion_minutos
 from app.modules.taller.services.mappers import orm_to_solicitud_dto
-from app.modules.taller.services.bitacora_textos import agregar_texto, formatear_reparacion
+from app.modules.taller.services.bitacora_textos import formatear_reparacion
 from app.modules.taller.services.estadias_helper import (
     asegurar_ingreso_taller_y_estadia,
     attach_comentario_safe,
     attach_mecanico_safe,
 )
-from app.modules.taller.services.bitacora_adjuntos import guardar_adjuntos_bitacora
 from app.modules.taller.services.trazabilidad_fallas import registrar_evento_falla
 
 from app.modules.taller.services.trazabilidad_estados import RegistroEstadoOT, registrar_evento_estado
@@ -45,7 +27,8 @@ from app.modules.taller.services.trazabilidad_estados import RegistroEstadoOT, r
 from app.modules.taller.services.aprobacion_ot_service import AprobacionOT, aprobar_como_ot
 
 from app.modules.taller.services.revision_falla_service import (
-    aprobar_detalle, exigir_falla_aprobada, puede_aprobar_reporte,
+    aprobar_detalle,
+    puede_aprobar_reporte,
 )
 
 logger = logging.getLogger(__name__)
@@ -213,7 +196,7 @@ class AveriasRegistroMixin:
             nuevo_detalle.mecanico_resolvio_id = resolutor_id
             nuevo_detalle.mecanico_resolvio = u_resolutor
             nuevo_detalle.fecha_resolucion = now
-            db.add(nuevo_detalle)
+            self.repo.add_detalle(db, nuevo_detalle)
             tipo_bitacora = "RESOLUCION"
         elif es_supervisor and asignado_id:
             u_asig = await self.repo.get_usuario_by_id(db, asignado_id)
@@ -460,7 +443,7 @@ class AveriasRegistroMixin:
                 sm.fecha_desasignacion = now
                 if sm.fecha_asignacion:
                     sm.duracion_minutos = calcular_duracion_minutos(sm.fecha_asignacion, now)
-                db.add(sm)
+                self.repo.add_mecanico(db, sm)
 
         # 4. Registrar en la bitácora inmutable
         sup_nom = supervisor_nombre or "Supervisor"
@@ -559,7 +542,7 @@ class AveriasRegistroMixin:
             for ev in getattr(detalle, "eventos", None) or []:
                 if getattr(ev, "tipo_evento", None) == TipoEventoFalla.REPORTADA.value:
                     ev.fecha_evento = fecha_utc
-                    db.add(ev)
+                    self.repo.add_evento_falla(db, ev)
 
         # Actualizar datos de la avería
         detalle.descripcion_personalizada = texto_nuevo
@@ -571,7 +554,7 @@ class AveriasRegistroMixin:
                 detalle.falla_nombre_snapshot = f_obj.nombre
                 if getattr(f_obj, "categoria", None):
                     detalle.categoria_nombre_snapshot = f_obj.categoria.nombre
-        db.add(detalle)
+        self.repo.add_detalle(db, detalle)
 
         # Registrar en la bitácora inmutable
         actor_nom = supervisor_nombre or ("Mecánico" if es_mecanico else "Supervisor")

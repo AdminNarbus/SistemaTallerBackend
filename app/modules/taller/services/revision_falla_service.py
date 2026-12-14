@@ -68,7 +68,7 @@ async def _registrar_aprobacion(db, contexto):
     solicitud.fecha_actualizacion = now
     comentario = TallerSolicitudComentario(solicitud_id=solicitud.id, usuario_id=actor_id,
         tipo="SUPERVISION", comentario=f"Falla #{detalle.id} aprobada por supervisión.", fecha_registro=now)
-    db.add(comentario)
+    taller_repository.add_comentario(db, comentario)
     attach_comentario_safe(solicitud, comentario, actor_nombre)
     await taller_repository.flush(db)
     logger.info("Falla aprobada | solicitud_id=%s | detalle_id=%s | actor_id=%s", solicitud.id, detalle.id, actor_id)

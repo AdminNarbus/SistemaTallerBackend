@@ -2,7 +2,6 @@ from datetime import datetime, timezone
 from typing import Any, List, Optional
 from fastapi import UploadFile
 
-from app.core.exceptions import BusinessRuleException
 
 
 def normalizar_fecha_utc(fecha: datetime) -> datetime:

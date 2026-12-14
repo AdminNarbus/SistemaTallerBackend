@@ -67,7 +67,9 @@ def dependencias(monkeypatch):
     repo = SimpleNamespace(
         bloquear=AsyncMock(), obtener_ejecucion=AsyncMock(return_value=None),
         obtener_rol=AsyncMock(return_value=SimpleNamespace(id=3)),
-        obtener_usuarios=AsyncMock(return_value={}), guardar=AsyncMock(),
+        obtener_usuarios=AsyncMock(return_value={}),
+        agregar_usuario=lambda db, usuario: None,
+        guardar=AsyncMock(),
     )
     fuente = AsyncMock(return_value=validar_conductores([conductor()]))
     monkeypatch.setattr(module, "repository", repo)

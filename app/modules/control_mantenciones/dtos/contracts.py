@@ -1,6 +1,6 @@
 """Contratos públicos; fechas de Excel inválidas permanecen en el borrador."""
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4

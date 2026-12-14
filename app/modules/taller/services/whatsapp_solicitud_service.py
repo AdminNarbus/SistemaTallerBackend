@@ -7,14 +7,13 @@ import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.modules.supervision.dtos.whatsapp_dto import WhatsappNotificacionDTO, WhatsappResultadoDTO
 from app.modules.supervision.models import WhatsappEnvio
-from app.modules.supervision.repository.whatsapp_repository import MAX_INTENTOS, WhatsappRepository
+from app.modules.supervision.repository.whatsapp_repository import MAX_INTENTOS, WhatsappRepository, whatsapp_repository
 from app.modules.supervision.services.whatsapp_client import MetaWhatsappClient
 
 logger = logging.getLogger(__name__)
@@ -35,11 +34,14 @@ def encolar_reporte(db: AsyncSession, solicitud, datos: tuple) -> None:
     evento = uuid4().hex
     for numero in settings.WHATSAPP_SOLICITUDES_DESTINATARIOS.split(","):
         clave = hashlib.sha256(f"{TIPO_REPORTE}:{evento}:{numero}".encode()).hexdigest()
-        db.add(WhatsappEnvio(
-            clave=clave, solicitud_id=solicitud.id, tipo=TIPO_REPORTE, severidad="INFO",
-            destinatario=numero, mensaje=json.dumps(parametros, ensure_ascii=False),
-            estado="PENDIENTE", intentos=1,
-        ))
+        whatsapp_repository.agregar_envio(
+            db,
+            WhatsappEnvio(
+                clave=clave, solicitud_id=solicitud.id, tipo=TIPO_REPORTE, severidad="INFO",
+                destinatario=numero, mensaje=json.dumps(parametros, ensure_ascii=False),
+                estado="PENDIENTE", intentos=1,
+            ),
+        )
 
 
 class WhatsappSolicitudesService:
@@ -49,17 +51,7 @@ class WhatsappSolicitudesService:
 
     async def _reservar(self, db: AsyncSession) -> WhatsappNotificacionDTO | None:
         ahora = datetime.now(timezone.utc)
-        candidato = select(WhatsappEnvio.id).where(
-            WhatsappEnvio.tipo == TIPO_REPORTE,
-            or_(WhatsappEnvio.estado == "PENDIENTE", (WhatsappEnvio.estado == "REINTENTABLE") &
-                (WhatsappEnvio.proximo_intento <= ahora) & (WhatsappEnvio.intentos < MAX_INTENTOS)),
-        ).order_by(WhatsappEnvio.id).limit(1).scalar_subquery()
-        stmt = update(WhatsappEnvio).where(WhatsappEnvio.id == candidato, WhatsappEnvio.estado.in_(["PENDIENTE", "REINTENTABLE"])).values(
-            estado="ENVIANDO", updated_at=ahora,
-            intentos=WhatsappEnvio.intentos + (WhatsappEnvio.estado == "REINTENTABLE").cast(WhatsappEnvio.intentos.type),
-            proximo_intento=None,
-        ).returning(WhatsappEnvio)
-        registro = (await db.scalars(stmt)).first()
+        registro = await self.repo.reservar_solicitud_pendiente(db, TIPO_REPORTE, ahora)
         if registro is None:
             await db.commit()
             return None
@@ -79,7 +71,7 @@ class WhatsappSolicitudesService:
         if envio is None:
             return False
         resultado = await self.sender.enviar(envio)
-        registro = await db.scalar(select(WhatsappEnvio).where(WhatsappEnvio.clave == envio.clave))
+        registro = await self.repo.get_by_clave(db, envio.clave)
         if resultado.estado == "REINTENTABLE" and registro.intentos >= MAX_INTENTOS:
             resultado = WhatsappResultadoDTO(estado="FALLIDO", codigo_error="LIMITE_REINTENTOS")
         await self.repo.registrar_resultado(db, (registro.id, resultado))

@@ -3,7 +3,7 @@
 import asyncio
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,11 +30,7 @@ from app.modules.control_mantenciones.dtos.contracts import (
     Version,
     VistaPrevia,
 )
-from app.modules.control_mantenciones.models.entities import (
-    ControlEvento,
-    ControlKilometraje,
-    ControlMantencion,
-)
+from app.modules.control_mantenciones.models.entities import ControlKilometraje, ControlMantencion
 from app.modules.control_mantenciones.services.exports import exportar
 from app.modules.control_mantenciones.services.imports import (
     MAX_BYTES,

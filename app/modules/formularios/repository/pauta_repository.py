@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime
-from typing import Any, List, Optional, Set
+from typing import List, Optional, Set
 from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -292,6 +292,34 @@ class PautaRepository:
         stmt = select(TallerSolicitud.id).where(TallerSolicitud.id == solicitud_id)
         res = await db.execute(stmt)
         return res.scalar_one_or_none() is not None
+
+    async def registrar_comentario_y_touch(
+        self,
+        db: AsyncSession,
+        solicitud_id: int,
+        usuario_id: int,
+        comentario: str,
+        now: datetime,
+    ) -> None:
+        """Registra el comentario de pauta en bitácora y actualiza fecha_actualizacion."""
+        from sqlalchemy import update
+        from app.modules.taller.models.taller_solicitud_comentario import TallerSolicitudComentario
+
+        db.add(
+            TallerSolicitudComentario(
+                solicitud_id=solicitud_id,
+                usuario_id=usuario_id,
+                tipo="CHECKLIST",
+                comentario=comentario,
+                fecha_registro=now,
+            )
+        )
+        await db.execute(
+            update(TallerSolicitud)
+            .where(TallerSolicitud.id == solicitud_id)
+            .values(fecha_actualizacion=now)
+        )
+        await db.flush()
 
 
 pauta_repository = PautaRepository()

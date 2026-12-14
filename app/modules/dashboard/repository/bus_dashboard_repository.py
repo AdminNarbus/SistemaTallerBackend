@@ -1,7 +1,7 @@
 from sqlalchemy import func, select
 
 from app.modules.dashboard.repository.base import ReadRepository, count_when
-from app.modules.dashboard.repository.relations import B, D, V, fault_description
+from app.modules.dashboard.repository.relations import B, D, fault_description
 from app.modules.dashboard.repository.sql_expressions import MonthKey
 
 

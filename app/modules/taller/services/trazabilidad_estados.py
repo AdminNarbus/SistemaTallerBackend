@@ -41,6 +41,8 @@ async def registrar_evento_estado(db: AsyncSession, registro: RegistroEstadoOT) 
         comentario_id=comentario.id if comentario is not None else None,
         origen="OPERACION",
     )
-    db.add(evento)
+    from app.modules.taller.repository.taller_repository import taller_repository
+
+    taller_repository.add_estado_evento(db, evento)
     logger.debug("Evento de estado preparado | solicitud_id=%s | anterior=%s | nuevo=%s | actor_id=%s", registro.solicitud_id, registro.estado_anterior, registro.estado_nuevo, registro.actor_id)
     return evento

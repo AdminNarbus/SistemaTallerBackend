@@ -7,14 +7,13 @@ import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.modules.supervision.dtos.telegram_dto import TelegramNotificacionDTO, TelegramResultadoDTO
 from app.modules.supervision.models import TelegramEnvio
-from app.modules.supervision.repository.telegram_repository import MAX_INTENTOS, TelegramRepository
+from app.modules.supervision.repository.telegram_repository import MAX_INTENTOS, TelegramRepository, telegram_repository
 from app.modules.supervision.services.telegram_client import TelegramClient
 
 logger = logging.getLogger(__name__)
@@ -35,11 +34,14 @@ def encolar_reporte(db: AsyncSession, solicitud, datos: tuple) -> None:
     evento = uuid4().hex
     for numero in settings.TELEGRAM_SOLICITUDES_DESTINATARIOS.split(","):
         clave = hashlib.sha256(f"{TIPO_REPORTE}:{evento}:{numero}".encode()).hexdigest()
-        db.add(TelegramEnvio(
-            clave=clave, solicitud_id=solicitud.id, tipo=TIPO_REPORTE, severidad="INFO",
-            destinatario=numero, mensaje=json.dumps(parametros, ensure_ascii=False),
-            estado="PENDIENTE", intentos=1,
-        ))
+        telegram_repository.agregar_envio(
+            db,
+            TelegramEnvio(
+                clave=clave, solicitud_id=solicitud.id, tipo=TIPO_REPORTE, severidad="INFO",
+                destinatario=numero, mensaje=json.dumps(parametros, ensure_ascii=False),
+                estado="PENDIENTE", intentos=1,
+            ),
+        )
 
 
 class TelegramSolicitudesService:
@@ -49,17 +51,7 @@ class TelegramSolicitudesService:
 
     async def _reservar(self, db: AsyncSession) -> TelegramNotificacionDTO | None:
         ahora = datetime.now(timezone.utc)
-        candidato = select(TelegramEnvio.id).where(
-            TelegramEnvio.tipo == TIPO_REPORTE,
-            or_(TelegramEnvio.estado == "PENDIENTE", (TelegramEnvio.estado == "REINTENTABLE") &
-                (TelegramEnvio.proximo_intento <= ahora) & (TelegramEnvio.intentos < MAX_INTENTOS)),
-        ).order_by(TelegramEnvio.id).limit(1).scalar_subquery()
-        stmt = update(TelegramEnvio).where(TelegramEnvio.id == candidato, TelegramEnvio.estado.in_(["PENDIENTE", "REINTENTABLE"])).values(
-            estado="ENVIANDO", updated_at=ahora,
-            intentos=TelegramEnvio.intentos + (TelegramEnvio.estado == "REINTENTABLE").cast(TelegramEnvio.intentos.type),
-            proximo_intento=None,
-        ).returning(TelegramEnvio)
-        registro = (await db.scalars(stmt)).first()
+        registro = await self.repo.reservar_solicitud_pendiente(db, TIPO_REPORTE, ahora)
         if registro is None:
             await db.commit()
             return None
@@ -79,7 +71,7 @@ class TelegramSolicitudesService:
         if envio is None:
             return False
         resultado = await self.sender.enviar(envio)
-        registro = await db.scalar(select(TelegramEnvio).where(TelegramEnvio.clave == envio.clave))
+        registro = await self.repo.get_by_clave(db, envio.clave)
         if resultado.estado == "REINTENTABLE" and registro.intentos >= MAX_INTENTOS:
             resultado = TelegramResultadoDTO(estado="FALLIDO", codigo_error="LIMITE_REINTENTOS")
         await self.repo.registrar_resultado(db, (registro.id, resultado))

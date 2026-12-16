@@ -22,7 +22,11 @@ from app.modules.control_mantenciones.models.entities import (
 )
 from app.modules.control_mantenciones.repository.records import RecordsRepository
 from app.modules.control_mantenciones.services.domain import (
+    KM_DISTINTO_MISMA_FECHA,
+    KM_DUPLICADO_CONFIRMADO,
+    MOTIVOS_HISTORIAL,
     hoy,
+    motivo_aumento_excesivo,
     motivos_secuencia,
 )
 from app.modules.control_mantenciones.services.transactions import atomic
@@ -98,6 +102,7 @@ class OperationsService:
         await self.bus(registro.bus_id)
         self.verificar_version(registro, datos.version)
         anterior = snapshot(registro)
+        fecha_anterior = registro.fecha
         cambios = datos.model_dump(exclude_unset=True, exclude={"version"})
         if (
             {"fecha", "kilometraje"} & cambios.keys()
@@ -126,6 +131,8 @@ class OperationsService:
                 "valores_nuevos": snapshot(registro),
             },
         )
+        if {"fecha", "kilometraje", "activa"} & cambios.keys():
+            await self.reevaluar_pendientes(registro.bus_id, fecha_anterior, registro.fecha)
         return snapshot(registro)
 
     @atomic
@@ -195,7 +202,7 @@ class OperationsService:
         }
 
     async def evaluar(
-        self, lectura: dict, excluir: int | None = None
+        self, lectura: dict, excluir: int | None = None, *, permitir_duplicado_pendiente: bool = False
     ) -> tuple[str, list[str]]:
         contexto = (await self.repo.contexto(self.db, [lectura], excluir)).get(0, {})
         mapeado = {
@@ -217,6 +224,9 @@ class OperationsService:
             ),
         }
         motivos = motivos_secuencia(lectura["fecha"], lectura["kilometraje"], mapeado)
+        aumento = motivo_aumento_excesivo(lectura["fecha"], lectura["kilometraje"], contexto)
+        if aumento:
+            motivos.append(aumento)
         if lectura["fecha"] is None:
             motivos.append("Fecha inválida o incompleta.")
         elif lectura["fecha"] > hoy():
@@ -225,10 +235,57 @@ class OperationsService:
             motivos.append("Bus desconocido.")
         duplicados = await self.repo.duplicados(self.db, [lectura], excluir)
         if (lectura["bus_id"], lectura["fecha"], lectura["kilometraje"]) in duplicados:
-            raise ConflictException(
-                "Ya existe una lectura aceptada con esa fecha y kilometraje."
-            )
+            if not permitir_duplicado_pendiente:
+                raise ConflictException(KM_DUPLICADO_CONFIRMADO)
+            motivos.append(KM_DUPLICADO_CONFIRMADO)
         return ("pendiente" if motivos else "aceptado"), motivos
+
+    async def reevaluar_pendientes(
+        self, bus_id: int | None, fecha_anterior: date | None, fecha_actual: date | None
+    ) -> None:
+        fechas = [fecha for fecha in (fecha_anterior, fecha_actual) if fecha is not None]
+        if bus_id is None or not fechas:
+            return
+        pendientes = await self.repo.lecturas_pendientes_desde(self.db, bus_id, min(fechas))
+        kilometrajes_por_fecha: dict[date, set[Decimal]] = {}
+        for lectura in pendientes:
+            if lectura.kilometraje is not None:
+                kilometrajes_por_fecha.setdefault(lectura.fecha, set()).add(lectura.kilometraje)
+        for lectura in pendientes:
+            conflicto = len(kilometrajes_por_fecha.get(lectura.fecha, ())) > 1
+            await self.reevaluar_lectura_pendiente(lectura, conflicto)
+
+    async def reevaluar_lectura_pendiente(self, lectura: Km, conflicto: bool) -> None:
+        if lectura.kilometraje is None or lectura.kilometraje < 0:
+            return
+        _, motivos = await self.evaluar(
+            {"bus_id": lectura.bus_id, "fecha": lectura.fecha, "kilometraje": lectura.kilometraje},
+            permitir_duplicado_pendiente=True,
+        )
+        # Una corrección del historial no invalida los motivos propios del archivo.
+        motivos.extend(m for m in lectura.observaciones if m not in MOTIVOS_HISTORIAL)
+        if conflicto:
+            motivos.append(KM_DISTINTO_MISMA_FECHA)
+        motivos = list(dict.fromkeys(motivos))
+        estado = "pendiente" if motivos else "aceptado"
+        if estado == lectura.estado and motivos == lectura.observaciones:
+            return
+        anterior = snapshot(lectura)
+        lectura.estado = estado
+        lectura.observaciones = motivos
+        lectura.version += 1
+        lectura.usuario_actualizacion_id = self.actor_id
+        await self.db.flush()
+        await self.evento(
+            "decision" if estado == "aceptado" else "kilometraje_editado",
+            {
+                "bus_id": lectura.bus_id,
+                "kilometraje_id": lectura.id,
+                "valores_anteriores": anterior,
+                "valores_nuevos": snapshot(lectura),
+                "metadatos": {"origen": "reevaluacion_historial"},
+            },
+        )
 
     @atomic
     async def crear_lectura(self, datos: LecturaCrear) -> dict:
@@ -271,6 +328,7 @@ class OperationsService:
         await self.resolver_bus_lectura(registro)
         self.verificar_version(registro, datos.version)
         anterior = snapshot(registro)
+        fecha_anterior = registro.fecha
         cambios = datos.model_dump(exclude_unset=True, exclude={"version"})
         valores = {
             "bus_id": registro.bus_id,
@@ -296,6 +354,8 @@ class OperationsService:
                 "valores_nuevos": snapshot(registro),
             },
         )
+        if {"fecha", "kilometraje"} & cambios.keys():
+            await self.reevaluar_pendientes(registro.bus_id, fecha_anterior, registro.fecha)
         return snapshot(registro)
 
     @atomic

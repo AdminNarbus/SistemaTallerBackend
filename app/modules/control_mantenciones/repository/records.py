@@ -117,6 +117,21 @@ class RecordsRepository:
             row.indice: dict(row._mapping) for row in (await db.execute(consulta)).all()
         }
 
+    async def lecturas_pendientes_desde(
+        self, db: AsyncSession, bus_id: int, desde: date
+    ) -> list[Kilometraje]:
+        consulta = (
+            select(Kilometraje)
+            .where(
+                Kilometraje.bus_id == bus_id,
+                Kilometraje.estado == "pendiente",
+                Kilometraje.fecha >= desde,
+            )
+            .order_by(Kilometraje.fecha, Kilometraje.id)
+            .with_for_update()
+        )
+        return list((await db.scalars(consulta)).all())
+
     async def duplicados(
         self, db: AsyncSession, candidatos: list[dict], excluir: int | None = None
     ) -> set:

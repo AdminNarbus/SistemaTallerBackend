@@ -1,6 +1,6 @@
 """Contratos públicos; fechas de Excel inválidas permanecen en el borrador."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -101,6 +101,7 @@ class FilaBorrador(DTO):
     fecha: str | None = Field(default=None, max_length=100)
     kilometraje: str | None = Field(default=None, max_length=100)
     decision: Literal["pendiente", "aceptar", "excluir"] = "pendiente"
+    hora: time | None = None
 
 
 class Borrador(DTO):

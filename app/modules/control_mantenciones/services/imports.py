@@ -3,7 +3,7 @@
 from typing import Any
 
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
@@ -23,6 +23,7 @@ from app.modules.control_mantenciones.models.entities import (
     ControlKilometraje as Km,
 )
 from app.modules.control_mantenciones.services.domain import (
+    MAX_KM_POR_DIA,
     fecha_valida,
     hoy,
     motivo_aumento_excesivo,
@@ -85,7 +86,8 @@ def extraer_filas(libro: Any, nombre: str) -> Borrador:
         raise BusinessRuleException(
             "Se requieren las columnas únicas n_bus, fecha y odometro."
         )
-    indices = {c: encabezados.index(c) for c in obligatorias}
+    columnas = obligatorias + (("hora",) if encabezados.count("hora") == 1 else ())
+    indices = {c: encabezados.index(c) for c in columnas}
     filas = []
     for posicion, valores in enumerate(iterador, start=2):
         if posicion > MAX_FILAS + 1:
@@ -96,6 +98,7 @@ def extraer_filas(libro: Any, nombre: str) -> Borrador:
                 fila=posicion,
                 numero_bus=texto(dato["n_bus"]),
                 fecha=fecha_excel(dato["fecha"], libro.epoch),
+                hora=hora_excel(dato.get("hora"), libro.epoch),
                 kilometraje=texto(dato["odometro"]),
             )
         )
@@ -128,6 +131,21 @@ def fecha_excel(valor: Any, epoch: Any) -> str | None:
     return cadena
 
 
+def hora_excel(valor: Any, epoch: Any) -> time | None:
+    from openpyxl.utils.datetime import from_excel
+
+    if isinstance(valor, (int, float)) and 0 <= valor < 1:
+        valor = from_excel(valor, epoch)
+    if isinstance(valor, datetime):
+        valor = valor.time()
+    if isinstance(valor, str):
+        try:
+            valor = time.fromisoformat(valor.strip())
+        except ValueError:
+            return None
+    return valor if isinstance(valor, time) and valor.tzinfo is None else None
+
+
 class ImportService(OperationsService):
     async def revisar(self, borrador: Borrador, excluir: int | None = None) -> Revision:
         contexto = await self.contexto_revision(borrador, excluir)
@@ -147,14 +165,15 @@ class ImportService(OperationsService):
             clave = fila.numero_bus or f"sin_bus:{fila.id}"
             grupos.setdefault(clave, []).append(fila)
         return [
-            sorted(
+            max(
                 grupo,
                 key=lambda f: (
-                    fecha_valida(f.fecha) is None,
-                    -(fecha_valida(f.fecha) or date.min).toordinal(),
-                    f.fila,
+                    fecha_valida(f.fecha) or date.min,
+                    f.hora.replace(tzinfo=None) if f.hora else time.min,
+                    f.hora is not None,
+                    -f.fila,
                 ),
-            )[0]
+            )
             for grupo in grupos.values()
         ]
 
@@ -219,8 +238,17 @@ class ImportService(OperationsService):
         motivo_aumento = motivo_aumento_excesivo(fecha, km, contexto)
         if motivo_aumento:
             motivos.append(motivo_aumento)
-        if fecha and len(filas.get((fila.numero_bus, fecha), set())) > 1:
-            motivos.append("Hay kilometrajes distintos en la misma fecha del archivo.")
+        if fecha and fila.hora is not None and km is not None:
+            hora = fila.hora.replace(tzinfo=None)
+            anteriores = [
+                valor
+                for hora_previa, valor in filas.get((fila.numero_bus, fecha), ())
+                if hora_previa < hora
+            ]
+            if anteriores and km < max(anteriores):
+                motivos.append("El kilometraje retrocede respecto de una lectura más temprana del mismo día.")
+            if anteriores and km - min(anteriores) > MAX_KM_POR_DIA:
+                motivos.append("El aumento de kilometraje supera el límite posible para el mismo día.")
         return motivos
 
     @atomic
@@ -243,7 +271,10 @@ class ImportService(OperationsService):
     def firma(self, borrador: Borrador) -> str:
         import hashlib
 
-        return hashlib.sha256(borrador.model_dump_json().encode()).hexdigest()
+        # Mantiene la firma de las cargas creadas antes de incluir la hora.
+        sin_hora = {i: {"hora"} for i, fila in enumerate(borrador.filas) if fila.hora is None}
+        contenido = borrador.model_dump_json(exclude={"filas": sin_hora})
+        return hashlib.sha256(contenido.encode()).hexdigest()
 
     def registro_confirmado(self, resultado: ResultadoFila, carga_id: int) -> Km:
         fila, km = resultado.fila, numero(resultado.fila.kilometraje)
@@ -305,9 +336,11 @@ class ImportService(OperationsService):
         contextos, duplicados = await self.contextos_por_bloques(candidatos, excluir)
         por_fecha = {}
         for fila in borrador.filas:
-            por_fecha.setdefault(
-                (fila.numero_bus, fecha_valida(fila.fecha)), set()
-            ).add(numero(fila.kilometraje))
+            km = numero(fila.kilometraje)
+            if fila.hora is not None and km is not None and km >= 0:
+                por_fecha.setdefault((fila.numero_bus, fecha_valida(fila.fecha)), []).append(
+                    (fila.hora.replace(tzinfo=None), km)
+                )
         return {
             "buses": buses,
             "indices": {f.id: i for i, f in enumerate(seleccionadas)},

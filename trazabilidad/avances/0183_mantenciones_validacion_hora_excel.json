@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "sequence": 183,
+  "id": "AV-0183",
+  "timestamp": "2026-12-16T14:26:28.609Z",
+  "phase": "control_mantenciones",
+  "milestone": {
+    "id": "AV-0183-EXCEL",
+    "name": "Validación horaria de lecturas de odómetro",
+    "statusBefore": "in_progress",
+    "statusAfter": "completed"
+  },
+  "type": "completed",
+  "summary": "El importador usa la hora para elegir la lectura más reciente del día y revisa retrocesos o excesos respecto de las lecturas anteriores del mismo día.",
+  "scope": {
+    "planned": [
+      "Validación horaria de lecturas de odómetro"
+    ],
+    "completed": [
+      "Validación horaria de lecturas de odómetro"
+    ],
+    "pending": [],
+    "outOfScope": [
+      "Cambios de datos y migraciones de base de datos."
+    ]
+  },
+  "changes": [
+    {
+      "path": "app/modules/control_mantenciones/dtos/contracts.py",
+      "action": "modified",
+      "summary": "Validación horaria de lecturas de odómetro"
+    },
+    {
+      "path": "app/modules/control_mantenciones/services/imports.py",
+      "action": "modified",
+      "summary": "Validación horaria de lecturas de odómetro"
+    },
+    {
+      "path": "tests/control_mantenciones/test_domain.py",
+      "action": "modified",
+      "summary": "Validación horaria de lecturas de odómetro"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "DEC-001",
+      "title": "Validación horaria de lecturas de odómetro",
+      "rationale": "La hora es opcional en el borrador y no forma parte del registro de kilometraje persistido.",
+      "consequences": "Los archivos con varias lecturas conservan una sola candidata por bus en la revisión inicial."
+    }
+  ],
+  "verification": [
+    {
+      "command": "pytest tests/control_mantenciones/test_domain.py tests/control_mantenciones/test_proyeccion.py -k 'not umbrales'",
+      "result": "passed",
+      "evidence": "37 pruebas pasaron. Se excluyeron las pruebas preexistentes de umbrales del panel."
+    },
+    {
+      "command": "alembic heads",
+      "result": "passed",
+      "evidence": "046_merge_notificaciones. La publicación no incorpora migraciones."
+    }
+  ],
+  "blockers": [],
+  "nextStep": "Integrar en develop y promover a main.",
+  "git": {
+    "repository": "BackendTallerNarbus",
+    "branch": "feature/mantenciones-excel-hora",
+    "commit": "uncommitted",
+    "dirty": true
+  },
+  "notes": []
+}

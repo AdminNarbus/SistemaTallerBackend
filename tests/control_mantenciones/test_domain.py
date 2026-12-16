@@ -1,6 +1,6 @@
 """Reglas puras del módulo preventivo."""
 
-from datetime import timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from io import BytesIO
 from unittest.mock import AsyncMock
@@ -84,19 +84,49 @@ def test_proyeccion():
     assert not proyectar(registros, ficha)["disponible"]
 
 
-def test_excel_ignora_hora():
+def test_excel_lee_hora_opcional():
     libro = Workbook()
     hoja = libro.active
     hoja.title = "Query result"
     hoja.append(["n_bus", "fecha", "hora", "odometro"])
     hoja.append([354, "01-10-2026", "hora inválida", 123456])
+    hoja.append([354, "01-10-2026", time(17, 12, 55), 123657])
+    hoja.append([354, "01-10-2026", "08:35:22", 123402])
     buffer = BytesIO()
     libro.save(buffer)
     borrador = leer_excel("semana.xlsx", buffer.getvalue())
     assert borrador.filas[0].fecha == "2026-10-01"
-    assert "hora" not in borrador.filas[0].model_dump()
+    assert [fila.hora for fila in borrador.filas] == [
+        None, time(17, 12, 55), time(8, 35, 22)
+    ]
     with pytest.raises(BusinessRuleException):
         leer_excel("archivo.xlsx", b"no es excel")
+
+
+@pytest.mark.parametrize(
+    "nuevo,estado",
+    [("100202", "aceptado"), ("102000", "aceptado"), ("102001", "pendiente"),
+     ("99999", "pendiente")],
+)
+async def test_revision_elige_hora_mas_reciente_y_valida_salto(nuevo, estado):
+    from types import SimpleNamespace
+
+    servicio = ImportService(AsyncMock(), 1)
+    servicio.repo.buses = AsyncMock(return_value=[SimpleNamespace(n_bus="354", id=1)])
+    servicio.contextos_por_bloques = AsyncMock(return_value=({}, set()))
+    fecha = hoy().isoformat()
+    borrador = Borrador(nombre_archivo="semana.xlsx", filas=[
+        FilaBorrador(fila=2, numero_bus="354", fecha=fecha, hora=time(8), kilometraje="100000"),
+        FilaBorrador(fila=3, numero_bus="354", fecha=fecha, hora=time(17), kilometraje=nuevo),
+    ])
+    primera, ultima = (await servicio.revisar(borrador)).resultados
+    assert not primera.seleccionada
+    assert primera.estado == "ignorado"
+    assert ultima.seleccionada
+    assert ultima.estado == estado
+    if estado == "pendiente":
+        assert len(ultima.motivos) == 1
+        assert "mismo día" in ultima.motivos[0]
 
 
 async def test_revision_servicio_sin_escrituras():

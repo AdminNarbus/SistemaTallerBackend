@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "sequence": 184,
+  "id": "AV-0184",
+  "timestamp": "2026-12-16T18:39:03.111Z",
+  "phase": "control_mantenciones",
+  "milestone": {
+    "id": "AV-0184-REVISION",
+    "name": "Revalidación de lecturas y exclusión de filas",
+    "statusBefore": "in_progress",
+    "statusAfter": "completed"
+  },
+  "type": "completed",
+  "summary": "Al corregir un dato, se revalidan las lecturas pendientes del mismo bus. También se respeta la exclusión de una lectura válida del Excel.",
+  "scope": {
+    "planned": [
+      "Revalidación de lecturas y exclusión de filas"
+    ],
+    "completed": [
+      "Revalidación de lecturas y exclusión de filas"
+    ],
+    "pending": [],
+    "outOfScope": [
+      "Migraciones y cambios de datos de producción."
+    ]
+  },
+  "changes": [
+    {
+      "path": "app/modules/control_mantenciones/repository/records.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    },
+    {
+      "path": "app/modules/control_mantenciones/services/domain.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    },
+    {
+      "path": "app/modules/control_mantenciones/services/imports.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    },
+    {
+      "path": "app/modules/control_mantenciones/services/operations.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    },
+    {
+      "path": "tests/control_mantenciones/test_domain.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    },
+    {
+      "path": "tests/control_mantenciones/test_postgres.py",
+      "action": "modified",
+      "summary": "Revalidación de lecturas y exclusión de filas"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "DEC-001",
+      "title": "Revalidación de lecturas y exclusión de filas",
+      "rationale": "Aplicar las validaciones del historial en orden cronológico y conservar los motivos independientes del archivo. Registrar las aceptaciones en Cambios.",
+      "consequences": "Se mantiene la revisión manual cuando todavía hay anomalías."
+    }
+  ],
+  "verification": [
+    {
+      "command": "pytest de dominio y proyección sin pruebas de umbrales preexistentes",
+      "result": "passed",
+      "evidence": "38 pruebas focalizadas pasaron."
+    },
+    {
+      "command": "Simulación local del bus 392",
+      "result": "passed",
+      "evidence": "Cuatro lecturas aceptadas y transacción revertida."
+    },
+    {
+      "command": "Confirmación local de dos filas",
+      "result": "passed",
+      "evidence": "Una excluida y otra aceptada. Transacción revertida."
+    }
+  ],
+  "blockers": [],
+  "nextStep": "Integrar en develop y promover a main.",
+  "git": {
+    "repository": "BackendTallerNarbus",
+    "branch": "feature/mantenciones-reevaluacion-y-revision",
+    "commit": "uncommitted",
+    "dirty": true
+  },
+  "notes": []
+}

@@ -76,17 +76,31 @@ def estado_mantencion(datos: dict) -> str:
     return "completa" if completa else "incompleta"
 
 
+KM_INFERIOR_ANTERIOR = "El kilometraje es inferior a la lectura confirmada anterior."
+KM_SUPERIOR_POSTERIOR = "El kilometraje es superior al siguiente registro confirmado."
+KM_DISTINTO_MISMA_FECHA = "Hay kilometrajes distintos en la misma fecha."
+KM_AUMENTO_EXCESIVO = "El aumento de kilometraje supera el límite posible para el período entre lecturas."
+KM_DUPLICADO_CONFIRMADO = "Ya existe una lectura aceptada con esa fecha y kilometraje."
+MOTIVOS_HISTORIAL = frozenset({
+    KM_INFERIOR_ANTERIOR,
+    KM_SUPERIOR_POSTERIOR,
+    KM_DISTINTO_MISMA_FECHA,
+    KM_AUMENTO_EXCESIVO,
+    KM_DUPLICADO_CONFIRMADO,
+})
+
+
 def motivos_secuencia(
     fecha: date | None, km: Decimal | None, contexto: dict
 ) -> list[str]:
     motivos = []
     anterior, posterior = contexto.get("anterior"), contexto.get("posterior")
     if anterior and km is not None and anterior["kilometraje"] > km:
-        motivos.append("El kilometraje es inferior a la lectura confirmada anterior.")
+        motivos.append(KM_INFERIOR_ANTERIOR)
     if posterior and km is not None and posterior["kilometraje"] < km:
-        motivos.append("El kilometraje es superior al siguiente registro confirmado.")
+        motivos.append(KM_SUPERIOR_POSTERIOR)
     if contexto.get("misma_fecha_distinta"):
-        motivos.append("Hay kilometrajes distintos en la misma fecha.")
+        motivos.append(KM_DISTINTO_MISMA_FECHA)
     return motivos
 
 
@@ -113,7 +127,7 @@ def motivo_aumento_excesivo(
     )
     if kilometraje - km_anterior <= limite:
         return None
-    return "El aumento de kilometraje supera el límite posible para el período entre lecturas."
+    return KM_AUMENTO_EXCESIVO
 
 
 def desplazar_mes(fecha: date, meses: int) -> date:

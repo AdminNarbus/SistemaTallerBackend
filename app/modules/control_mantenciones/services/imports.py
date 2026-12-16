@@ -394,9 +394,11 @@ class ImportService(OperationsService):
     def estado_confirmado(self, resultado: ResultadoFila) -> str:
         if resultado.estado == "duplicado":
             return "excluido"
+        fila = resultado.fila
+        if fila.decision == "excluir" and resultado.estado in {"aceptado", "pendiente"}:
+            return "excluido"
         if resultado.estado != "pendiente":
             return resultado.estado
-        fila = resultado.fila
         if fila.decision == "aceptar":
             fecha, km = fecha_valida(fila.fecha), numero(fila.kilometraje)
             if (
@@ -410,7 +412,7 @@ class ImportService(OperationsService):
                     f"Fila {fila.fila}: complete bus, fecha y kilometraje válidos antes de aceptar."
                 )
             return "aceptado"
-        return "excluido" if fila.decision == "excluir" else "pendiente"
+        return "pendiente"
 
     async def persistir_carga(self, revision: Revision) -> dict:
         borrador = revision.borrador

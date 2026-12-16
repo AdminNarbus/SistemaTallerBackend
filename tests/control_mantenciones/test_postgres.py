@@ -162,6 +162,34 @@ async def test_edicion_reevalua_fecha_y_kilometraje(sesiones):
         )  # posterior confirmado tiene un kilometraje inferior
 
 
+async def test_corregir_mantencion_reevalua_solo_pendientes_compatibles(sesiones):
+    inicio = hoy() - timedelta(days=40)
+    async with sesiones() as db:
+        operaciones = OperationsService(db, ACTOR)
+        importacion = ImportService(db, ACTOR)
+        mantencion = await operaciones.crear_mantencion(
+            MantencionCrear(bus_id=ACTOR, fecha=inicio, kilometraje=878891)
+        )
+        for dias, km in [(3, "831213"), (9, "836073"), (12, "820000"), (15, "870000")]:
+            await importacion.confirmar(borrador(km, (inicio + timedelta(days=dias)).isoformat()))
+        antes = list((await db.scalars(select(Km).order_by(Km.fecha))).all())
+        assert all(r.estado == "pendiente" for r in antes)
+        ids = [r.id for r in antes]
+
+        await operaciones.editar_mantencion(
+            mantencion["id"], MantencionEditar(version=mantencion["version"], kilometraje=828891)
+        )
+
+        despues = list((await db.scalars(select(Km).order_by(Km.fecha))).all())
+        assert [r.id for r in despues] == ids
+        assert [r.estado for r in despues] == ["aceptado", "aceptado", "pendiente", "pendiente"]
+        assert "inferior" in despues[2].observaciones[0]
+        assert any("límite posible" in motivo for motivo in despues[3].observaciones)
+        eventos = list((await db.scalars(select(Evento).where(Evento.tipo == "decision"))).all())
+        assert {e.kilometraje_id for e in eventos} == set(ids[:2])
+        assert all(e.metadatos["origen"] == "reevaluacion_historial" for e in eventos)
+
+
 async def test_confirmacion_concurrente_y_rollback(sesiones):
     carga = borrador()
 

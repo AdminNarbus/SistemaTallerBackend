@@ -129,6 +129,17 @@ async def test_revision_elige_hora_mas_reciente_y_valida_salto(nuevo, estado):
         assert "mismo día" in ultima.motivos[0]
 
 
+def test_confirmar_respeta_exclusion_de_fila_validada():
+    from app.modules.control_mantenciones.dtos.contracts import ResultadoFila
+
+    servicio = ImportService(AsyncMock(), 1)
+    fila = FilaBorrador(fila=2, numero_bus="354", fecha=hoy().isoformat(), kilometraje="1000")
+    valida = ResultadoFila(fila=fila, bus_id=1, estado="aceptado", motivos=[])
+    excluida = valida.model_copy(update={"fila": fila.model_copy(update={"decision": "excluir"})})
+    assert servicio.estado_confirmado(excluida) == "excluido"
+    assert servicio.estado_confirmado(valida) == "aceptado"
+
+
 async def test_revision_servicio_sin_escrituras():
     # Arrange
     db = AsyncMock()

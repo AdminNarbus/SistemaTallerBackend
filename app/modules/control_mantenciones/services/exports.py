@@ -10,6 +10,7 @@ from io import BytesIO
 
 from app.core.config import settings
 from app.modules.control_mantenciones.repository.queries import (
+    buses_respaldo,
     historial_consulta,
     panel_consulta,
 )
@@ -78,6 +79,14 @@ def finalizar(libro: Any) -> bytes:
 async def exportar(db: Any, filtros: Any, area: str, estados_panel: str = "") -> bytes:
     from openpyxl import Workbook
 
+    if area == "todo":
+        from app.modules.control_mantenciones.dtos.contracts import Filtros
+        from app.modules.control_mantenciones.services.respaldo import respaldo
+
+        todos = Filtros()
+        buses = (await db.execute(buses_respaldo())).mappings().all()
+        registros = (await db.execute(historial_consulta(todos))).mappings().all()
+        return await asyncio.to_thread(respaldo, buses, registros)
     servicio = ReadRepository(db)
     if area == "panel":
         consulta = panel_consulta(

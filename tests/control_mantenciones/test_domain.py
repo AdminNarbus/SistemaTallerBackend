@@ -42,11 +42,15 @@ def test_intervalos(marca, bus, esperado):
     "km,estado",
     [
         (None, "Sin datos suficientes para calcular"),
-        (0, "Vencida"),
+        (0, "Crítica"),
         (-1, "Vencida"),
         (5000, "Crítica"),
-        (5001, "Próxima"),
-        (25000, "Próxima"),
+        (5001, "Crítica"),
+        (8000, "Crítica"),
+        (8001, "Próxima"),
+        (20000, "Próxima"),
+        (20001, "Al día"),
+        (25000, "Al día"),
         (25001, "Al día"),
     ],
 )

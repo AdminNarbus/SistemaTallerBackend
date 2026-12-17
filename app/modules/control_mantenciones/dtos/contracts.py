@@ -32,7 +32,7 @@ class Filtros(DTO):
     estado: str | None = None
     estados_panel: str = Field(default="", max_length=100)
     tipo: Literal["todos", "mantencion", "kilometraje"] = "todos"
-    area: Literal["panel", "historial", "eventos", "cargas"] = "historial"
+    area: Literal["panel", "historial", "eventos", "cargas", "todo"] = "historial"
     ordenar: Literal["bus", "restantes", "fecha"] = "bus"
     skip: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)

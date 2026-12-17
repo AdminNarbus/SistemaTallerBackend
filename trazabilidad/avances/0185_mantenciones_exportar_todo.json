@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "sequence": 185,
+  "id": "AV-0185",
+  "timestamp": "2026-12-17T14:02:37.844Z",
+  "phase": "control_mantenciones",
+  "milestone": {
+    "id": "AV-0185-EXCEL",
+    "name": "Exportar todo",
+    "statusBefore": "in_progress",
+    "statusAfter": "completed"
+  },
+  "type": "completed",
+  "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje.",
+  "scope": {
+    "planned": [
+      "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    ],
+    "completed": [
+      "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    ],
+    "pending": [],
+    "outOfScope": [
+      "Migraciones y cambios de datos de producción."
+    ]
+  },
+  "changes": [
+    {
+      "action": "modified",
+      "path": "app/modules/control_mantenciones/dtos/contracts.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    },
+    {
+      "action": "modified",
+      "path": "app/modules/control_mantenciones/repository/queries.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    },
+    {
+      "action": "modified",
+      "path": "app/modules/control_mantenciones/services/exports.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    },
+    {
+      "action": "created",
+      "path": "app/modules/control_mantenciones/services/respaldo.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    },
+    {
+      "action": "modified",
+      "path": "tests/control_mantenciones/test_domain.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    },
+    {
+      "action": "created",
+      "path": "tests/control_mantenciones/test_respaldo.py",
+      "summary": "Generar respaldo editable de todos los buses activos con intervalos y probar los limites de kilometraje."
+    }
+  ],
+  "decisions": [
+    {
+      "rationale": "Permitir continuidad operativa en Excel sin depender de filtros del panel.",
+      "title": "Exportar todo",
+      "consequences": "Se conserva la exportacion filtrada existente.",
+      "id": "DEC-001"
+    }
+  ],
+  "verification": [
+    {
+      "result": "passed",
+      "evidence": "100 pruebas aprobadas.",
+      "command": "pytest tests/control_mantenciones/test_respaldo.py tests/control_mantenciones/test_domain.py tests/control_mantenciones/test_proyeccion.py tests/unit/test_buses_taller_service.py tests/unit/test_bus_service.py tests/unit/test_neumaticos_service.py tests/unit/test_repuesto_service.py tests/unit/test_auth_service.py tests/unit/test_exceptions_and_dtos.py"
+    }
+  ],
+  "blockers": [],
+  "nextStep": "Integrar en develop y promover a main.",
+  "git": {
+    "repository": "BackendTallerNarbus",
+    "branch": "feature/mantenciones-exportar-todo",
+    "commit": "uncommitted",
+    "dirty": true
+  },
+  "notes": []
+}

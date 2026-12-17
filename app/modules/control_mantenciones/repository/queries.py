@@ -237,14 +237,21 @@ def columnas_panel(tablas: Any) -> Any:
     ]
 
 
-def panel_base() -> Any:
+def panel_base(*, incluir_sin_numero: bool = False) -> Any:
     tablas = tablas_panel()
     consulta = select(*columnas_panel(tablas)).select_from(Bus)
     for nombre in ("ultima", "vigente", "mant_fecha", "mant"):
         tabla = tablas[nombre]
         consulta = consulta.outerjoin(tabla, tabla.c.bus_id == Bus.id)
-    return consulta.where(
-        Bus.is_active.is_(True), Bus.n_bus.is_not(None), func.trim(Bus.n_bus) != ""
+    consulta = consulta.where(Bus.is_active.is_(True))
+    if incluir_sin_numero:
+        return consulta
+    return consulta.where(Bus.n_bus.is_not(None), func.trim(Bus.n_bus) != "")
+
+
+def buses_respaldo() -> Any:
+    return panel_base(incluir_sin_numero=True).order_by(
+        numero_ordenado(Bus.n_bus).asc().nullslast(), Bus.n_bus, Bus.patente
     )
 
 

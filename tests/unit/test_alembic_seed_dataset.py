@@ -29,16 +29,16 @@ def test_buses_dataset_consistency():
 
 
 def test_catalogo_pauta_items_oficiales():
-    """Verifica que el catálogo oficial de pauta preventiva contenga exactamente 10 ítems."""
-    from app.core.seed import PAUTA_10_CATALOGO_SEED
+    """Verifica que el catálogo oficial de pauta preventiva contenga exactamente 12 ítems."""
+    from app.core.seed import PAUTA_12_CATALOGO_SEED
 
-    assert len(PAUTA_10_CATALOGO_SEED) == 10, (
-        f"Se esperaban 10 ítems en la pauta preventiva, pero hay {len(PAUTA_10_CATALOGO_SEED)}"
+    assert len(PAUTA_12_CATALOGO_SEED) == 12, (
+        f"Se esperaban 12 ítems en la pauta preventiva, pero hay {len(PAUTA_12_CATALOGO_SEED)}"
     )
 
-    # Verificar que los órdenes sean del 1 al 10 sin saltos
-    ordenes = sorted(it["orden"] for it in PAUTA_10_CATALOGO_SEED)
-    assert ordenes == list(range(1, 11)), f"Órdenes incorrectos: {ordenes}"
+    # Verificar que los órdenes sean del 1 al 12 sin saltos
+    ordenes = sorted(it["orden"] for it in PAUTA_12_CATALOGO_SEED)
+    assert ordenes == list(range(1, 13)), f"Órdenes incorrectos: {ordenes}"
 
     # Verificar nombres oficiales esperados
     nombres_esperados = {
@@ -52,11 +52,13 @@ def test_catalogo_pauta_items_oficiales():
         "Revisión visual neumáticos",
         "Cerraduras, puertas, capó",
         "Parabrisas y cristales",
+        "Asientos y cinturones",
+        "USB",
     }
-    nombres_reales = {it["item"] for it in PAUTA_10_CATALOGO_SEED}
+    nombres_reales = {it["item"] for it in PAUTA_12_CATALOGO_SEED}
     assert nombres_reales == nombres_esperados, (
         f"Ítems inesperados: {nombres_reales.symmetric_difference(nombres_esperados)}"
     )
 
     # Verificar que todos estén activos
-    assert all(it["is_active"] for it in PAUTA_10_CATALOGO_SEED), "Todos los ítems deben ser is_active=True"
+    assert all(it["is_active"] for it in PAUTA_12_CATALOGO_SEED), "Todos los ítems deben ser is_active=True"

@@ -26,7 +26,7 @@ from app.modules.formularios.models.reporte_neumatico import ReporteNeumatico
 logger = logging.getLogger(__name__)
 
 ROL_CONDUCTOR_ID: Final[int] = 3
-MAX_ITEMS_PAUTA_PREVENTIVA: Final[int] = 10
+MAX_ITEMS_PAUTA_PREVENTIVA: Final[int] = 12
 
 USUARIOS_BASE_SEED: Final[List[Tuple[str, str, str, str, str]]] = [
     ("admin", "admin123", "Administrador", "Sistema", "ADMIN"),
@@ -57,8 +57,8 @@ FALLAS_TALLER_SEED: Final[List[Tuple[str, str]]] = [
     ("OTRO", "Avería general / Otro"),
 ]
 
-# Catálogo oficial v2 — 10 ítems estándar de pauta preventiva
-PAUTA_10_CATALOGO_SEED: Final[List[Dict[str, object]]] = [
+# Catálogo oficial v3 — 12 ítems estándar de pauta preventiva
+PAUTA_12_CATALOGO_SEED: Final[List[Dict[str, object]]] = [
     {"orden": 1,  "categoria": "MOTOR Y FLUIDOS",           "item": "Control de niveles y fuga",          "is_active": True},
     {"orden": 2,  "categoria": "LUCES Y SISTEMA ELÉCTRICO", "item": "Luces exteriores",                    "is_active": True},
     {"orden": 3,  "categoria": "CLIMATIZACIÓN",             "item": "Ventilación, calefacción y A/C",      "is_active": True},
@@ -69,10 +69,13 @@ PAUTA_10_CATALOGO_SEED: Final[List[Dict[str, object]]] = [
     {"orden": 8,  "categoria": "ESTRUCTURA Y DESGASTE",     "item": "Revisión visual neumáticos",          "is_active": True},
     {"orden": 9,  "categoria": "CARROCERÍA Y SEGURIDAD",    "item": "Cerraduras, puertas, capó",           "is_active": True},
     {"orden": 10, "categoria": "CARROCERÍA Y VISIBILIDAD",  "item": "Parabrisas y cristales",              "is_active": True},
+    {"orden": 11, "categoria": "CARROCERÍA Y SEGURIDAD",    "item": "Asientos y cinturones",               "is_active": True},
+    {"orden": 12, "categoria": "LUCES Y SISTEMA ELÉCTRICO", "item": "USB",                                 "is_active": True},
 ]
 
-# Alias de retrocompatibilidad — deprecado; usar PAUTA_10_CATALOGO_SEED
-PAUTA_11_CATALOGO_SEED = PAUTA_10_CATALOGO_SEED
+# Aliases de retrocompatibilidad — deprecados; usar PAUTA_12_CATALOGO_SEED
+PAUTA_10_CATALOGO_SEED = PAUTA_12_CATALOGO_SEED
+PAUTA_11_CATALOGO_SEED = PAUTA_12_CATALOGO_SEED
 
 
 async def _seed_usuarios(db: AsyncSession) -> None:
@@ -252,8 +255,8 @@ async def _seed_reporte_neumatico(db: AsyncSession) -> None:
 
 
 async def _seed_pauta_preventiva(db: AsyncSession) -> None:
-    """Sincroniza el catálogo oficial de 10 ítems de la pauta preventiva."""
-    for p_data in PAUTA_10_CATALOGO_SEED:
+    """Sincroniza el catálogo oficial de 12 ítems de la pauta preventiva."""
+    for p_data in PAUTA_12_CATALOGO_SEED:
         res_p = await db.execute(select(PautaTallerItem).where(
             PautaTallerItem.orden == p_data["orden"], PautaTallerItem.is_active.is_(True)
         ))
@@ -308,6 +311,7 @@ __all__ = [
     "USUARIOS_BASE_SEED",
     "CATEGORIAS_FALLAS_SEED",
     "FALLAS_TALLER_SEED",
-    "PAUTA_10_CATALOGO_SEED",
+    "PAUTA_12_CATALOGO_SEED",
+    "PAUTA_10_CATALOGO_SEED",  # alias retrocompatible
     "PAUTA_11_CATALOGO_SEED",  # alias retrocompatible
 ]

@@ -6,7 +6,7 @@ from app.modules.taller.constants import EstadoItemPauta
 
 
 class PautaTallerItemDTO(BaseModel):
-    """Ítem del catálogo maestro de la pauta preventiva (10 ítems estándar)."""
+    """Ítem del catálogo maestro de la pauta preventiva (12 ítems estándar)."""
     model_config = ConfigDict(from_attributes=True)
 
     id: int

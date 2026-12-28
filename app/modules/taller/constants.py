@@ -68,7 +68,7 @@ class EstadoItemPauta(str, Enum):
 
 
 # Cantidad canónica de ítems en el catálogo maestro de pauta preventiva de taller
-TOTAL_ITEMS_PAUTA_PREVENTIVA: Final[int] = 10
+TOTAL_ITEMS_PAUTA_PREVENTIVA: Final[int] = 12
 
 # Cantidad máxima de archivos multimedia (fotos o videos) por acción
 MAX_ADJUNTOS_EVIDENCIA: Final[int] = 5

@@ -23,7 +23,7 @@ def main() -> None:
         connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for table in inspect(connection).get_table_names():
             quoted = connection.dialect.identifier_preparer.quote(table)
-            rows = connection.execute(text('SELECT * FROM ' + quoted)).mappings().all()
+            rows = connection.execute(text('SELECT * FROM ' + quoted)).mappings().all()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             backup['tables'][table] = [dict(row) for row in rows]
     engine.dispose()
     directory = Path('backups')

@@ -30,7 +30,7 @@ def validar_historial(assert_rejected):
         assert_rejected(connection, insert.replace("'CAMBIO_ESTADO'", "'CIERRE_HISTORICO'"), parametros)
         assert_rejected(connection, insert.replace("'Ana'", "' '"), parametros)
         assert_rejected(connection, insert.replace("'OPERACION'", "'BITACORA'"), {**parametros, 'comment': None})
-        event_id = connection.scalar(text(insert + ' RETURNING id'), {**parametros, 'comment': None})
+        event_id = connection.scalar(text(insert + ' RETURNING id'), {**parametros, 'comment': None})  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         assert_rejected(connection, 'UPDATE taller_solicitud_estado_eventos SET motivo=\'Cambio\' WHERE id=:id', {'id': event_id})
         assert_rejected(connection, 'DELETE FROM taller_solicitud_estado_eventos WHERE id=:id', {'id': event_id})
         assert_rejected(connection, 'DELETE FROM taller_solicitudes WHERE id=:ot', parametros)

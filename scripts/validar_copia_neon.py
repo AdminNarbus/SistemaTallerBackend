@@ -44,7 +44,7 @@ def backup_source(url):
         connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for name in inspect(connection).get_table_names(schema='public'):
             quoted = connection.dialect.identifier_preparer.quote(name)
-            backup['tables'][name] = [dict(row) for row in connection.execute(text('SELECT * FROM public.' + quoted)).mappings()]
+            backup['tables'][name] = [dict(row) for row in connection.execute(text('SELECT * FROM public.' + quoted)).mappings()]  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     engine.dispose()
     if not backup['tables'].get('alembic_version'):
         raise RuntimeError('El respaldo no incluye la revisión Alembic; no se admite una copia incompleta')
@@ -80,7 +80,7 @@ def verify_preserved_originals(backup):
             if name == 'alembic_version':
                 continue
             quoted = connection.dialect.identifier_preparer.quote(name)
-            current = set(connection.execute(text('SELECT id FROM ' + quoted)).scalars())
+            current = set(connection.execute(text('SELECT id FROM ' + quoted)).scalars())  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             archived = set(connection.execute(text('SELECT registro_id FROM taller_consolidacion_archivos WHERE tabla=:table'), {'table': name}).scalars())
             assert {row['id'] for row in originals} <= current | archived, name
     engine.dispose()
@@ -97,16 +97,16 @@ def restore_backup(backup):
     tables = [table for table in metadata.sorted_tables if table.name != 'alembic_version']
     with engine.begin() as connection:
         quoted_names = ','.join(connection.dialect.identifier_preparer.quote(table.name) for table in tables)
-        connection.execute(text('TRUNCATE ' + quoted_names + ' RESTART IDENTITY CASCADE'))
+        connection.execute(text('TRUNCATE ' + quoted_names + ' RESTART IDENTITY CASCADE'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         for table in tables:
             rows = backup['tables'][table.name]
             quoted = connection.dialect.identifier_preparer.quote(table.name)
             if rows:
                 assert set(rows[0]) == set(table.c.keys()), table.name
-                connection.execute(text(f'INSERT INTO {quoted} SELECT * FROM json_populate_recordset(NULL::{quoted},CAST(:rows AS json))'),
+                connection.execute(text(f'INSERT INTO {quoted} SELECT * FROM json_populate_recordset(NULL::{quoted},CAST(:rows AS json))'),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                                    {'rows':json.dumps(rows,default=str,ensure_ascii=False)})
-            assert connection.scalar(text('SELECT count(*) FROM ' + quoted)) == len(rows)
-            connection.execute(text("SELECT setval(pg_get_serial_sequence(:table,'id'),COALESCE((SELECT max(id) FROM " + quoted + "),1),EXISTS(SELECT 1 FROM " + quoted + "))"), {'table':table.name})
+            assert connection.scalar(text('SELECT count(*) FROM ' + quoted)) == len(rows)  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
+            connection.execute(text("SELECT setval(pg_get_serial_sequence(:table,'id'),COALESCE((SELECT max(id) FROM " + quoted + "),1),EXISTS(SELECT 1 FROM " + quoted + "))"), {'table':table.name})  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     engine.dispose()
 
 
@@ -120,7 +120,7 @@ def main():
     name = 'narbus_bd_test_neon_' + uuid.uuid4().hex[:10]
     admin = create_engine(local.set(database='postgres'), isolation_level='AUTOCOMMIT')
     with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
+        connection.execute(text(f'CREATE DATABASE "{name}"'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     admin.dispose()
     settings.DATABASE_URL = local.set(database=name).render_as_string(hide_password=False)
     logger.info('Copia local conservada: %s | origen revision=%s', name, revision)

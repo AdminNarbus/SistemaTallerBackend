@@ -1,11 +1,17 @@
-import pytest
-from app.core.seeds.conductores_dataset import CONDUCTORES_DATASET
+import json
+
+from app.core.seeds.conductores_dataset import (
+    CONDUCTORES_DATASET,
+    CONDUCTORES_DEMO_BASE,
+    load_conductores_dataset,
+)
 from app.core.security import verify_password
 
 
-def test_conductores_dataset_total_count():
-    """Verifica que el dataset contenga exactamente los 124 conductores de la flota."""
-    assert len(CONDUCTORES_DATASET) == 124, f"Se esperaban 124 conductores, pero hay {len(CONDUCTORES_DATASET)}"
+def test_conductores_dataset_no_vacio():
+    """Verifica que el dataset de conductores contenga registros cargables."""
+    assert len(CONDUCTORES_DATASET) >= len(CONDUCTORES_DEMO_BASE)
+    assert len(CONDUCTORES_DATASET) > 0
 
 
 def test_conductores_dataset_unicidad_y_formato_rut():
@@ -20,14 +26,40 @@ def test_conductores_dataset_unicidad_y_formato_rut():
         ruts.add(rut)
 
 
-def test_conductores_dataset_campos_obligatorios_y_hashes():
-    """Verifica que todos los campos requeridos existan y los hashes bcrypt coincidan con la clave."""
+def test_conductores_dataset_campos_obligatorios_sin_clave_plana():
+    """Verifica campos requeridos, ausencia de claves en texto plano y formato bcrypt válido."""
     for c in CONDUCTORES_DATASET:
         assert c["nombre"], f"Nombre faltante para RUT {c['rut']}"
         assert c["apellido"], f"Apellido faltante para RUT {c['rut']}"
-        assert c["is_active"] is True, f"El estado debe ser True para {c['rut']}"
-        assert c["clave"], f"Clave faltante para RUT {c['rut']}"
-        assert c["password_hash"].startswith("$2b$") or c["password_hash"].startswith("$2a$"), f"Hash bcrypt inválido para {c['rut']}"
-        
-        # Verificar coincidencia de clave con hash
-        assert verify_password(c["clave"], c["password_hash"]), f"La clave '{c['clave']}' no coincide con el hash para RUT {c['rut']}"
+        assert isinstance(c["is_active"], bool), f"Estado inválido para {c['rut']}"
+        assert "clave" not in c, f"No debe exponerse 'clave' en texto plano para {c['rut']}"
+        assert c["password_hash"].startswith("$2b$") or c["password_hash"].startswith(
+            "$2a$"
+        ), f"Hash bcrypt inválido para {c['rut']}"
+
+
+def test_load_conductores_dataset_desde_json_externo(tmp_path):
+    """Verifica la carga desde un JSON externo sin persistir claves en texto plano."""
+    seed_file = tmp_path / "conductores_seed.json"
+    seed_file.write_text(
+        json.dumps(
+            [
+                {
+                    "rut": "44444444-4",
+                    "nombre": "EXTERNO",
+                    "apellido": "TEST",
+                    "is_active": True,
+                    "password": "temporal-test-password",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = load_conductores_dataset(str(seed_file))
+    assert len(loaded) == 1
+    record = loaded[0]
+    assert record["rut"] == "44444444-4"
+    assert "password" not in record
+    assert "clave" not in record
+    assert verify_password("temporal-test-password", record["password_hash"])

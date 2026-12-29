@@ -1,0 +1,8 @@
+# Migraciones históricas ya aplicadas: inmutables, no se reescriben retroactivamente.
+alembic/versions/
+
+# Entornos locales, cachés y credenciales fuera de análisis estático.
+venv/
+.venv/
+__pycache__/
+credentials/

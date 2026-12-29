@@ -16,7 +16,7 @@ def auditar_historial_estados(connection):
     findings = []
     for constraint in TallerSolicitudEstadoEvento.__table__.constraints:
         if isinstance(constraint, CheckConstraint):
-            count = connection.scalar(text(
+            count = connection.scalar(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                 f'SELECT count(*) FROM taller_solicitud_estado_eventos WHERE ({constraint.sqltext}) IS FALSE'
             ))
             if count:

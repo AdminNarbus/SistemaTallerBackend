@@ -19,6 +19,14 @@ from app.core.storage.base import BaseStorageProvider
 logger = logging.getLogger(__name__)
 
 SIGNED_URL_CACHE_MARGIN_SECONDS: Final[float] = 300.0  # 5 minutos de holgura
+# URLs fijas del Metadata Server link-local de GCP (Cloud Run solo expone HTTP en este host interno).
+_GCP_METADATA_EMAIL_URL: Final[str] = (  # nosemgrep: python.lang.security.audit.insecure-transport.urllib.insecure-request-object.insecure-request-object
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+)
+_GCP_METADATA_TOKEN_URL: Final[str] = (  # nosemgrep: python.lang.security.audit.insecure-transport.urllib.insecure-request-object.insecure-request-object
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+    "?scopes=https://www.googleapis.com/auth/cloud-platform"
+)
 # Caché en memoria para Signed URLs: blob_name -> (expires_timestamp, signed_url)
 _SIGNED_URL_CACHE: Dict[str, Tuple[float, str]] = {}
 
@@ -70,13 +78,13 @@ def _resolve_service_account_email(credentials) -> Optional[str]:
     if cred_email and cred_email != "default" and "@" in str(cred_email):
         return cred_email
 
-    # Consultar el servidor de metadatos interno de Cloud Run
+    # Consultar el servidor de metadatos interno de Cloud Run (HTTP obligatorio en host link-local de GCP)
     try:
-        req = urllib.request.Request(
-            "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email",
+        req = urllib.request.Request(  # nosemgrep: python.lang.security.audit.insecure-transport.urllib.insecure-request-object.insecure-request-object
+            _GCP_METADATA_EMAIL_URL,
             headers={"Metadata-Flavor": "Google"},
         )
-        with urllib.request.urlopen(req, timeout=2) as resp:
+        with urllib.request.urlopen(req, timeout=2) as resp:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             meta_email = resp.read().decode("utf-8").strip()
             if meta_email and "@" in meta_email:
                 logger.info("[STORAGE_GCS] Service Account email resuelto desde metadata server: '%s'", meta_email)
@@ -96,16 +104,21 @@ def _get_iam_access_token(credentials) -> Optional[str]:
     """
     # 1. Intentar consultar directamente el metadata server de Cloud Run con el scope cloud-platform
     try:
-        url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/cloud-platform"
-        req = urllib.request.Request(url, headers={"Metadata-Flavor": "Google"})
-        with urllib.request.urlopen(req, timeout=2) as resp:
+        req = urllib.request.Request(  # nosemgrep: python.lang.security.audit.insecure-transport.urllib.insecure-request-object.insecure-request-object
+            _GCP_METADATA_TOKEN_URL,
+            headers={"Metadata-Flavor": "Google"},
+        )
+        with urllib.request.urlopen(req, timeout=2) as resp:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             data = json.loads(resp.read().decode("utf-8"))
             token = data.get("access_token")
             if token:
                 logger.debug("[STORAGE_GCS] Token con scope 'cloud-platform' obtenido desde metadata server.")
                 return token
     except Exception as me:
-        logger.debug("[STORAGE_GCS] No se pudo obtener token con scope desde metadata server: %s", me)
+        logger.debug(
+            "[STORAGE_GCS] No se pudo obtener credencial de scope cloud-platform desde metadata server (%s)",
+            type(me).__name__,
+        )
 
     if hasattr(credentials, "_scopes"):
         credentials._scopes = ["https://www.googleapis.com/auth/cloud-platform"]

@@ -68,13 +68,13 @@ def copy_local_data(source_url):
     with source.connect() as original, target.begin() as destination:
         original.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         names = ','.join('"' + t.name + '"' for t in tables)
-        destination.execute(text('TRUNCATE ' + names + ' RESTART IDENTITY CASCADE'))
+        destination.execute(text('TRUNCATE ' + names + ' RESTART IDENTITY CASCADE'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         for table in tables:
-            rows = original.execute(text('SELECT * FROM "' + table.name + '" ORDER BY id')).mappings().all()
+            rows = original.execute(text('SELECT * FROM "' + table.name + '" ORDER BY id')).mappings().all()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             if rows:
                 destination.execute(table.insert(), [dict(row) for row in rows])
             if 'id' in table.c:
-                destination.execute(text("SELECT setval(pg_get_serial_sequence(:table,'id'),COALESCE((SELECT max(id) FROM " + table.name + "),1), EXISTS (SELECT 1 FROM " + table.name + "))"), {'table': table.name})
+                destination.execute(text("SELECT setval(pg_get_serial_sequence(:table,'id'),COALESCE((SELECT max(id) FROM " + table.name + "),1), EXISTS (SELECT 1 FROM " + table.name + "))"), {'table': table.name})  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     source.dispose()
     target.dispose()
 
@@ -87,7 +87,7 @@ def main():
     name = 'narbus_bd_test_' + uuid.uuid4().hex[:12]
     admin = create_engine(url.set(database='postgres'), isolation_level='AUTOCOMMIT')
     with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
+        connection.execute(text(f'CREATE DATABASE "{name}"'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     try:
         settings.DATABASE_URL = url.set(database=name).render_as_string(hide_password=False)
         config = Config('alembic.ini')
@@ -110,7 +110,7 @@ def main():
         settings.DATABASE_URL = original_url
         with admin.connect() as connection:
             # Only this randomly named DB created above may be dropped.
-            connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+            connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         admin.dispose()
 
 

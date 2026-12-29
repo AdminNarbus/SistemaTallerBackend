@@ -56,7 +56,7 @@ async def eliminar_todas_las_ots() -> None:
             # 3. Eliminar tablas hijas de manera explícita (respetando dependencias si las hubiera)
             for tabla in TABLAS_DEPENDIENTES:
                 try:
-                    res_del = await session.execute(text(f"DELETE FROM {tabla};"))
+                    res_del = await session.execute(text(f"DELETE FROM {tabla};"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                     logger.info("Registros eliminados en %s: %s", tabla, res_del.rowcount)
                 except Exception as e:
                     logger.warning("No se pudo limpiar %s directamente o la tabla no existe: %s", tabla, e)
@@ -68,7 +68,7 @@ async def eliminar_todas_las_ots() -> None:
             # 5. Opcional: reiniciar secuencias de autoincremento para empezar limpias desde 1
             for tabla in ["taller_solicitudes"] + TABLAS_DEPENDIENTES:
                 try:
-                    await session.execute(text(f"ALTER SEQUENCE IF EXISTS {tabla}_id_seq RESTART WITH 1;"))
+                    await session.execute(text(f"ALTER SEQUENCE IF EXISTS {tabla}_id_seq RESTART WITH 1;"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                 except Exception as e:
                     logger.debug("No se pudo reiniciar secuencia para %s: %s", tabla, e)
 

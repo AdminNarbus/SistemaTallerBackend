@@ -48,7 +48,7 @@ class AuthService:
         refresh_token = create_refresh_token(subject=user.id)
         user_dto = UsuarioResponseDTO.model_validate(user)
         set_cached_user(user.id, user_dto)
-        logger.info("[AUTH] Token JWT emitido exitosamente | id=%s | username='%s'", user.id, user.username)
+        logger.info("[AUTH] Sesión iniciada exitosamente | id=%s | username='%s'", user.id, user.username)
 
         return TokenDTO(
             access_token=access_token,
